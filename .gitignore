@@ -115,3 +115,6 @@ node_modules/
 dist/
 backend-java/target/
 demo-service/*.class
+
+# Parked files awaiting manual deletion
+_removed/

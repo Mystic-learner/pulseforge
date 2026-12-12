@@ -25,6 +25,6 @@ export default defineConfig({
     strictPort: false,
     host: true,
     // Vite dev-server access only; production is served by the built Express server.
-    allowedHosts: ["localhost", "127.0.0.1", ".manus.computer"],
+    allowedHosts: ["localhost", "127.0.0.1"],
   },
 });
