@@ -65,7 +65,12 @@ export default function Runs() {
               onClick={() => navigate(`/runs/${r.id}`)}
             >
               <span>
-                <strong>{r.request.name}</strong>
+                <strong>
+                  {r.isBaseline && (
+                    <span title="Baseline" style={{ color: "#F2B84B", marginRight: 5, fontSize: 11 }}>★</span>
+                  )}
+                  {r.request.name}
+                </strong>
                 <small>{r.id}</small>
               </span>
               <span className="mono" style={{ fontSize: 11 }}>{r.resolvedUrl ?? r.request.url}</span>

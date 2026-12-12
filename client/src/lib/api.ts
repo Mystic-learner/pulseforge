@@ -1,4 +1,4 @@
-import type { Run, Analysis, PreviewPoint, Sample, StepPlan, RunStepResult, SloProfile, SloRules, VerdictResponse, ReportModel } from "@/types";
+import type { Run, Analysis, PreviewPoint, Sample, StepPlan, RunStepResult, SloProfile, SloRules, VerdictResponse, ReportModel, CompareResult, CompareThresholds } from "@/types";
 
 const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
 
@@ -121,7 +121,34 @@ export const api = {
   reportMdUrl(id: string): string {
     return `${BASE}/runs/${id}/report.md`;
   },
+  // Comparison
+  compare(baselineId: string, currentId: string, params?: Partial<CompareThresholds>): Promise<CompareResult> {
+    return request(`/compare?baseline=${encodeURIComponent(baselineId)}&current=${encodeURIComponent(currentId)}${buildThresholdParams(params)}`);
+  },
+  compareWithBaseline(currentId: string, params?: Partial<CompareThresholds>): Promise<CompareResult> {
+    return request(`/compare/baseline?current=${encodeURIComponent(currentId)}${buildThresholdParams(params)}`);
+  },
+  setBaseline(id: string): Promise<void> {
+    return request(`/runs/${id}/baseline`, { method: "PUT" });
+  },
+  clearBaseline(id: string): Promise<void> {
+    return request(`/runs/${id}/baseline`, { method: "DELETE" });
+  },
+  getHistory(id: string): Promise<Run[]> {
+    return request(`/runs/${id}/history`);
+  },
 };
+
+function buildThresholdParams(params?: Partial<CompareThresholds>): string {
+  if (!params) return "";
+  const parts: string[] = [];
+  if (params.latencyPctThreshold != null) parts.push(`latencyPct=${params.latencyPctThreshold}`);
+  if (params.latencyAbsMsThreshold != null) parts.push(`latencyAbs=${params.latencyAbsMsThreshold}`);
+  if (params.errorRatePpThreshold != null) parts.push(`errorRatePp=${params.errorRatePpThreshold}`);
+  if (params.minRequestsPerRun != null) parts.push(`minRequests=${params.minRequestsPerRun}`);
+  if (params.includeThroughput != null) parts.push(`includeThroughput=${params.includeThroughput}`);
+  return parts.length ? "&" + parts.join("&") : "";
+}
 
 export function fmt(v: number | null | undefined, suffix = ""): string {
   if (v === null || v === undefined) return "No data available";

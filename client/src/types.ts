@@ -118,6 +118,7 @@ export type Run = {
   slo: SloRules | null;
   sloProfileName: string | null;
   verdict: "PASS" | "FAIL" | "NO_DATA" | null;
+  isBaseline: boolean;
 };
 
 export type SampleCumulative = {
@@ -226,6 +227,66 @@ export type ReportModel = {
 export type PreviewPoint = {
   second: number;
   activeUsers: number;
+};
+
+export type SeriesPoint = { second: number; p95Ms: number | null };
+
+export type CompareThresholds = {
+  latencyPctThreshold: number;
+  latencyAbsMsThreshold: number;
+  errorRatePpThreshold: number;
+  minRequestsPerRun: number;
+  includeThroughput: boolean;
+};
+
+export type MetricResult = {
+  name: string;
+  baseline: number | null;
+  current: number | null;
+  absoluteChange: number | null;
+  percentChange: number | null;
+  direction: "WORSE" | "BETTER" | "SAME";
+  beyondThreshold: boolean;
+  countsTowardRegression: boolean;
+  support: {
+    method: string;
+    value: number | null;
+    n: number;
+    level: "HIGH" | "MEDIUM" | "LOW";
+  } | null;
+};
+
+export type SloChange = {
+  baseline: string | null;
+  current: string | null;
+  callout: string | null;
+};
+
+export type CapacityResult = {
+  status: "REGRESSION" | "IMPROVEMENT" | "NO_CHANGE" | "INCONCLUSIVE";
+  baselineSafe: number | null;
+  currentSafe: number | null;
+  baselineBreak: number | null;
+  currentBreak: number | null;
+  baselinePeakThroughput: number | null;
+  currentPeakThroughput: number | null;
+  resolution: string;
+};
+
+export type CompareResult = {
+  comparable: boolean;
+  blockers: string[];
+  warnings: string[];
+  status: "REGRESSION" | "IMPROVEMENT" | "NO_CHANGE" | "INCONCLUSIVE";
+  confidence: "HIGH" | "MEDIUM" | "LOW" | null;
+  summary: string;
+  metrics: MetricResult[];
+  sloChange: SloChange | null;
+  capacity: CapacityResult | null;
+  series: { baseline: SeriesPoint[]; current: SeriesPoint[] };
+  thresholds: CompareThresholds;
+  ruleSetVersion: string;
+  generatedAt: string;
 };
 
 export const EMPTY_METRICS: Metrics = {

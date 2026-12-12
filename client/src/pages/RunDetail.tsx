@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useLocation } from "wouter";
-import { Download, Square } from "lucide-react";
+import { Download, Square, Star } from "lucide-react";
 import {
   ComposedChart, Line, Bar, BarChart, Cell, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Area, AreaChart, Legend,
@@ -101,11 +101,42 @@ export default function RunDetail() {
   const [whatIfP95, setWhatIfP95] = useState("");
   const [whatIfErr, setWhatIfErr] = useState("");
   const [whatIfBusy, setWhatIfBusy] = useState(false);
+  const [baselineBusy, setBaselineBusy] = useState(false);
 
   useEffect(() => {
     if (!id) return;
     api.getRun(id).then(setRun).catch(() => navigate("/runs"));
   }, [id]);
+
+  async function setBaseline() {
+    if (!id) return;
+    setBaselineBusy(true);
+    try {
+      await api.setBaseline(id);
+      const updated = await api.getRun(id);
+      setRun(updated);
+      toast.success("Baseline set");
+    } catch (e) {
+      toast.error("Could not set baseline", { description: e instanceof ApiError ? e.message : "Unknown error" });
+    } finally {
+      setBaselineBusy(false);
+    }
+  }
+
+  async function clearBaseline() {
+    if (!id) return;
+    setBaselineBusy(true);
+    try {
+      await api.clearBaseline(id);
+      const updated = await api.getRun(id);
+      setRun(updated);
+      toast.success("Baseline removed");
+    } catch (e) {
+      toast.error("Could not remove baseline", { description: e instanceof ApiError ? e.message : "Unknown error" });
+    } finally {
+      setBaselineBusy(false);
+    }
+  }
 
   const isLive   = run?.status === "RUNNING";
   const isStepRun = !!run?.request.stepPlan;
@@ -248,6 +279,35 @@ export default function RunDetail() {
             {isTerminal && id && (
               <Button className="ghost-button" onClick={() => navigate(`/runs/${id}/report`)} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 View Report
+              </Button>
+            )}
+            {isTerminal && id && (
+              <Button
+                className="ghost-button"
+                onClick={() => navigate(`/compare?current=${id}`)}
+                style={{ display: "flex", alignItems: "center", gap: 6 }}
+              >
+                Compare with baseline
+              </Button>
+            )}
+            {isTerminal && run?.isBaseline && (
+              <Button
+                className="ghost-button"
+                disabled={baselineBusy}
+                onClick={clearBaseline}
+                style={{ display: "flex", alignItems: "center", gap: 6, color: "#F2B84B" }}
+              >
+                <Star size={12} fill="currentColor" /> Baseline · Remove
+              </Button>
+            )}
+            {isTerminal && run && !run.isBaseline && (
+              <Button
+                className="ghost-button"
+                disabled={baselineBusy}
+                onClick={setBaseline}
+                style={{ display: "flex", alignItems: "center", gap: 6 }}
+              >
+                <Star size={12} /> Set as baseline
               </Button>
             )}
             {!isLive && id && !isStepRun && (
