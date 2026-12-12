@@ -30,6 +30,7 @@ public class RunRepository {
         request.setPattern(rs.getString("pattern"));
         request.setHeaders(readHeaders(rs.getString("headers_json")));
         request.setBody(rs.getString("body"));
+        request.setThinkTimeMs(rs.getInt("think_time_ms"));
         Metrics metrics = new Metrics();
         metrics.setRequestCount(rs.getInt("request_count"));
         metrics.setSuccessCount(rs.getInt("success_count"));
@@ -45,6 +46,7 @@ public class RunRepository {
         run.setRequest(request);
         run.setStatus(RunStatus.valueOf(rs.getString("status")));
         run.setMetrics(metrics);
+        run.setResolvedUrl(rs.getString("resolved_url"));
         Timestamp created = rs.getTimestamp("created_at");
         run.setCreatedAt(created == null ? null : created.toInstant());
         Timestamp started = rs.getTimestamp("started_at");
@@ -66,9 +68,11 @@ public class RunRepository {
         jdbc.update(
             """
             INSERT INTO runs (
-              id, name, url, method, users, duration_seconds, pattern, headers_json, body, status, created_at,
-              request_count, success_count, error_count, avg_latency_ms, p50_ms, p95_ms, p99_ms, throughput, error_rate
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              id, name, url, method, users, duration_seconds, pattern, headers_json, body,
+              think_time_ms, status, created_at,
+              request_count, success_count, error_count,
+              avg_latency_ms, p50_ms, p95_ms, p99_ms, throughput, error_rate
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             run.getId(),
             request.getName(),
@@ -79,6 +83,7 @@ public class RunRepository {
             request.getPattern(),
             writeHeaders(request.getHeaders()),
             request.getBody(),
+            request.getThinkTimeMs(),
             run.getStatus().name(),
             Timestamp.from(run.getCreatedAt()),
             metrics.getRequestCount(),
@@ -98,15 +103,16 @@ public class RunRepository {
         jdbc.update(
             """
             UPDATE runs SET
-              status=?, started_at=?, finished_at=?, failure_reason=?,
+              status=?, started_at=?, finished_at=?, failure_reason=?, resolved_url=?,
               request_count=?, success_count=?, error_count=?,
               avg_latency_ms=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput=?, error_rate=?
             WHERE id=?
             """,
             run.getStatus().name(),
-            run.getStartedAt() == null ? null : Timestamp.from(run.getStartedAt()),
+            run.getStartedAt()  == null ? null : Timestamp.from(run.getStartedAt()),
             run.getFinishedAt() == null ? null : Timestamp.from(run.getFinishedAt()),
             run.getFailureReason(),
+            run.getResolvedUrl(),
             metrics.getRequestCount(),
             metrics.getSuccessCount(),
             metrics.getErrorCount(),
@@ -123,8 +129,7 @@ public class RunRepository {
     public int failOrphanedRuns(String reason) {
         return jdbc.update(
             "UPDATE runs SET status=?, failure_reason=?, finished_at=? WHERE status=?",
-            RunStatus.FAILED.name(),
-            reason,
+            RunStatus.FAILED.name(), reason,
             Timestamp.from(java.time.Instant.now()),
             RunStatus.RUNNING.name()
         );
@@ -148,9 +153,7 @@ public class RunRepository {
     }
 
     private Map<String, String> readHeaders(String json) {
-        if (json == null || json.isBlank()) {
-            return new LinkedHashMap<>();
-        }
+        if (json == null || json.isBlank()) return new LinkedHashMap<>();
         try {
             return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, String>>() {});
         } catch (Exception ex) {

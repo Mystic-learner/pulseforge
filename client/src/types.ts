@@ -1,4 +1,5 @@
 export type RunStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+export type PatternKey = "BASELINE" | "RAMP_UP" | "SPIKE";
 
 export type Metrics = {
   requestCount: number;
@@ -21,9 +22,11 @@ export type Run = {
     users: number;
     durationSeconds: number;
     pattern: string;
+    thinkTimeMs: number;
   };
   status: RunStatus;
   metrics: Metrics;
+  resolvedUrl: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -33,6 +36,11 @@ export type Run = {
 export type Analysis = {
   diagnosis: string;
   evidence: string[];
+};
+
+export type PreviewPoint = {
+  second: number;
+  activeUsers: number;
 };
 
 export const EMPTY_METRICS: Metrics = {

@@ -1,44 +1,150 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { Play, ShieldCheck } from "lucide-react";
+import { Plus, Play, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Layout } from "@/components/Layout";
 import { Status } from "@/components/Status";
 import { api, ApiError } from "@/lib/api";
+import type { PatternKey, PreviewPoint } from "@/types";
 
-const PATTERNS = [
-  ["baseline", "Baseline", "Constant load for the full duration"],
-  ["ramp-up", "Ramp-up", "VUs added gradually over first half"],
-  ["spike", "Spike", "All VUs start immediately"],
-] as const;
+// ── constants ────────────────────────────────────────────────────────────────
+
+const DEMO_PRESETS = [
+  { label: "Checkout (baseline ~80ms)",          url: "http://localhost:8081/api/checkout" },
+  { label: "N+1 queries (~640ms)",               url: "http://localhost:8081/api/n-plus-one" },
+  { label: "Slow external (~180ms)",             url: "http://localhost:8081/api/slow-external" },
+  { label: "Inefficient processing (~240ms)",    url: "http://localhost:8081/api/inefficient" },
+  { label: "Pool exhaustion (503, ~400ms)",      url: "http://localhost:8081/api/pool-exhaustion" },
+];
+
+const FORBIDDEN_HEADERS = new Set(["host", "content-length", "connection"]);
+
+const PATTERNS: { key: PatternKey; label: string; desc: string }[] = [
+  { key: "BASELINE", label: "Baseline",  desc: "All users start at second 0 and stay until the end." },
+  { key: "RAMP_UP",  label: "Ramp-up",   desc: "Users join evenly during the first half; everyone stays." },
+  { key: "SPIKE",    label: "Spike",     desc: "10% steady crowd → 100% burst (40–70%) → 10% recovery." },
+];
+
+type HeaderRow = { id: string; name: string; value: string };
+
+function hostHint(url: string): string {
+  try {
+    const u = new URL(url);
+    const isLoopback = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+    if (!isLoopback) return `→ ${u.hostname}`;
+    const port = u.port || "80";
+    if (port === "8081") return "→ demo-service:8081 inside Docker";
+    return `→ host.docker.internal:${port} required inside Docker`;
+  } catch {
+    return "";
+  }
+}
+
+function isBodyMethod(method: string) {
+  return ["POST", "PUT", "PATCH"].includes(method);
+}
+
+// ── component ────────────────────────────────────────────────────────────────
 
 export default function Configure() {
   const [, navigate] = useLocation();
-  const [url, setUrl] = useState("http://localhost:8081/api/checkout");
-  const [method, setMethod] = useState("GET");
-  const [users, setUsers] = useState(5);
-  const [duration, setDuration] = useState(10);
-  const [pattern, setPattern] = useState<"baseline" | "ramp-up" | "spike">("baseline");
-  const [busy, setBusy] = useState(false);
+
+  const [url, setUrl]           = useState("http://localhost:8081/api/checkout");
+  const [method, setMethod]     = useState("GET");
+  const [headers, setHeaders]   = useState<HeaderRow[]>([]);
+  const [body, setBody]         = useState("");
+  const [users, setUsers]       = useState(5);
+  const [duration, setDuration] = useState(30);
+  const [thinkMs, setThinkMs]   = useState(0);
+  const [pattern, setPattern]   = useState<PatternKey>("BASELINE");
+  const [preview, setPreview]   = useState<PreviewPoint[]>([]);
+  const [busy, setBusy]         = useState(false);
+
+  const previewTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  // Pre-fill from re-run button
+  useEffect(() => {
+    const raw = sessionStorage.getItem("pulseforge_prefill");
+    if (!raw) return;
+    sessionStorage.removeItem("pulseforge_prefill");
+    try {
+      const fill = JSON.parse(raw);
+      if (fill.url)      setUrl(fill.url);
+      if (fill.method)   setMethod(fill.method);
+      if (fill.users)    setUsers(fill.users);
+      if (fill.duration) setDuration(fill.duration);
+      if (fill.pattern)  setPattern(fill.pattern as PatternKey);
+      if (fill.thinkMs)  setThinkMs(fill.thinkMs);
+    } catch {}
+  }, []);
+
+  // Debounced preview fetch
+  useEffect(() => {
+    clearTimeout(previewTimer.current);
+    previewTimer.current = setTimeout(() => {
+      const effectiveUsers = Math.max(1, users);
+      const effectiveDuration = Math.max(1, duration);
+      api.getPatternPreview(pattern, effectiveUsers, effectiveDuration)
+        .then(setPreview)
+        .catch(() => setPreview([]));
+    }, 350);
+    return () => clearTimeout(previewTimer.current);
+  }, [pattern, users, duration]);
+
+  function addHeader() {
+    setHeaders(h => [...h, { id: crypto.randomUUID(), name: "", value: "" }]);
+  }
+
+  function removeHeader(id: string) {
+    setHeaders(h => h.filter(r => r.id !== id));
+  }
+
+  function updateHeader(id: string, field: "name" | "value", val: string) {
+    setHeaders(h => h.map(r => r.id === id ? { ...r, [field]: val } : r));
+  }
+
+  function forbiddenHeaderName(): string | null {
+    for (const row of headers) {
+      if (FORBIDDEN_HEADERS.has(row.name.toLowerCase())) return row.name;
+    }
+    return null;
+  }
+
+  function bodyJsonWarning(): boolean {
+    if (!isBodyMethod(method) || !body.trim()) return false;
+    try { JSON.parse(body); return false; } catch { return true; }
+  }
+
+  const rpsHint = thinkMs > 0 ? Math.round(1000 / thinkMs) : null;
 
   async function start() {
+    const badHeader = forbiddenHeaderName();
+    if (badHeader) {
+      toast.error(`Header "${badHeader}" is not allowed`);
+      return;
+    }
     setBusy(true);
     try {
-      const payload = {
-        name: `${pattern} / ${url}`,
+      const headersMap: Record<string, string> = { "x-test-source": "pulseforge" };
+      headers.filter(r => r.name.trim()).forEach(r => { headersMap[r.name.trim()] = r.value; });
+
+      const created = await api.createRun({
+        name: `${pattern.toLowerCase()} / ${url}`,
         url,
         method,
         users,
         durationSeconds: duration,
         pattern,
-        headers: { "x-test-source": "pulseforge" },
-        body: "",
-      };
-      const created = await api.createRun(payload);
+        thinkTimeMs: thinkMs,
+        headers: headersMap,
+        body: isBodyMethod(method) ? body : "",
+      });
+
       await api.startRun(created.id);
-      toast.success("Test started", { description: "The worker is exercising the configured endpoint." });
+      toast.success("Test started", { description: `${users} VUs · ${duration}s · ${pattern.toLowerCase()}` });
       navigate("/");
     } catch (e) {
       if (e instanceof ApiError) {
@@ -58,34 +164,52 @@ export default function Configure() {
           <div>
             <div className="heading-kicker"><span className="signal-bar" /> TEST CONFIGURATION</div>
             <h1>Define a load test</h1>
-            <p className="lede">The worker executes real HTTP requests and derives metrics from collected responses.</p>
+            <p className="lede">Every field changes what the worker does. The confirm box shows the exact target before anything is sent.</p>
           </div>
           <Status tone="blue">guardrails active</Status>
         </div>
 
+        {/* ── presets ── */}
         <section className="panel form-panel">
           <div className="panel-head">
-            <div>
-              <p className="eyebrow">TARGET</p>
-              <h2>Request</h2>
-            </div>
+            <div><p className="eyebrow">DEMO PRESETS</p><h2>Intentionally degraded endpoints</h2></div>
+          </div>
+          <label>
+            Load a demo target
+            <select onChange={e => e.target.value && setUrl(e.target.value)} defaultValue="">
+              <option value="" disabled>Select a preset…</option>
+              {DEMO_PRESETS.map(p => (
+                <option key={p.url} value={p.url}>{p.label}</option>
+              ))}
+            </select>
+          </label>
+        </section>
+
+        {/* ── request ── */}
+        <section className="panel form-panel">
+          <div className="panel-head">
+            <div><p className="eyebrow">REQUEST</p><h2>Target</h2></div>
           </div>
 
           <label>
             Endpoint URL
             <Input value={url} onChange={e => setUrl(e.target.value)} placeholder="http://localhost:8081/api/checkout" />
+            {url && <small className="muted" style={{ marginTop: 4, display: "block" }}>{hostHint(url)}</small>}
           </label>
 
           <div className="form-row">
             <label>
               Method
               <select value={method} onChange={e => setMethod(e.target.value)}>
-                {["GET", "POST", "PUT", "PATCH", "DELETE"].map(m => <option key={m}>{m}</option>)}
+                {["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map(m => <option key={m}>{m}</option>)}
               </select>
             </label>
             <label>
               Virtual users
-              <Input type="number" value={users} min={1} max={500} onChange={e => setUsers(Number(e.target.value))} />
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input type="range" min={1} max={500} value={users} onChange={e => setUsers(Number(e.target.value))} style={{ flex: 1 }} />
+                <Input type="number" value={users} min={1} max={500} onChange={e => setUsers(Number(e.target.value))} style={{ width: 72 }} />
+              </div>
             </label>
             <label>
               Duration (s)
@@ -93,34 +217,130 @@ export default function Configure() {
             </label>
           </div>
 
+          {/* ── headers ── */}
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <span className="eyebrow">HEADERS</span>
+              <button className="text-link" onClick={addHeader}><Plus size={13} /> Add header</button>
+            </div>
+            {headers.map(row => (
+              <div key={row.id} className="form-row" style={{ marginBottom: 4 }}>
+                <Input
+                  placeholder="Name"
+                  value={row.name}
+                  onChange={e => updateHeader(row.id, "name", e.target.value)}
+                  style={{ borderColor: FORBIDDEN_HEADERS.has(row.name.toLowerCase()) ? "#e05252" : undefined }}
+                />
+                <Input
+                  placeholder="Value"
+                  value={row.value}
+                  onChange={e => updateHeader(row.id, "value", e.target.value)}
+                />
+                <button onClick={() => removeHeader(row.id)} style={{ color: "#78818b", background: "none", border: "none", cursor: "pointer" }}>
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            ))}
+            {forbiddenHeaderName() && (
+              <p style={{ color: "#e05252", fontSize: 12, marginTop: 4 }}>
+                "{forbiddenHeaderName()}" is a restricted header and will be rejected.
+              </p>
+            )}
+          </div>
+
+          {/* ── body ── */}
+          {isBodyMethod(method) && (
+            <label>
+              Body
+              <textarea
+                value={body}
+                onChange={e => setBody(e.target.value)}
+                placeholder='{"key": "value"}'
+                rows={4}
+                style={{ fontFamily: "monospace", fontSize: 13 }}
+              />
+              {bodyJsonWarning() && (
+                <small style={{ color: "#F2B84B" }}>Body does not look like valid JSON.</small>
+              )}
+            </label>
+          )}
+
+          {/* ── think time ── */}
+          <label>
+            Think time (ms between requests)
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input type="range" min={0} max={5000} step={50} value={thinkMs} onChange={e => setThinkMs(Number(e.target.value))} style={{ flex: 1 }} />
+              <Input type="number" value={thinkMs} min={0} max={5000} onChange={e => setThinkMs(Number(e.target.value))} style={{ width: 88 }} />
+            </div>
+            {rpsHint !== null && thinkMs > 0 && (
+              <small className="muted">≈ {rpsHint} req/s max per user</small>
+            )}
+          </label>
+        </section>
+
+        {/* ── pattern ── */}
+        <section className="panel form-panel">
+          <div className="panel-head">
+            <div><p className="eyebrow">LOAD PATTERN</p><h2>Crowd shape</h2></div>
+          </div>
+
           <div className="pattern-tabs">
-            {PATTERNS.map(([id, name, desc]) => (
-              <button key={id} className={pattern === id ? "pattern-active" : ""} onClick={() => setPattern(id)}>
+            {PATTERNS.map(p => (
+              <button key={p.key} className={pattern === p.key ? "pattern-active" : ""} onClick={() => setPattern(p.key)}>
                 <span className="pattern-radio" />
-                <strong>{name}</strong>
-                <small>{desc}</small>
+                <strong>{p.label}</strong>
+                <small>{p.desc}</small>
               </button>
             ))}
           </div>
 
-          <div className="guardrail">
-            <ShieldCheck size={17} />
-            <div>
-              <strong>Explicit confirmation required</strong>
-              <span>Only HTTP(S) targets on localhost or demo-service are accepted by default. Metrics are empty until responses are collected.</span>
+          {preview.length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <p className="eyebrow" style={{ marginBottom: 6 }}>CROWD SHAPE PREVIEW</p>
+              <ResponsiveContainer width="100%" height={100}>
+                <AreaChart data={preview} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+                  <XAxis dataKey="second" tick={{ fill: "#78818b", fontSize: 10 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "#78818b", fontSize: 10 }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    contentStyle={{ background: "#171b20", border: "1px solid #343b43", fontSize: 12 }}
+                    formatter={(v: number) => [v, "active users"]}
+                    labelFormatter={(s: number) => `second ${s}`}
+                  />
+                  <Area type="stepAfter" dataKey="activeUsers" stroke="#F2B84B" fill="#F2B84B22" strokeWidth={2} dot={false} />
+                </AreaChart>
+              </ResponsiveContainer>
             </div>
-          </div>
+          )}
+
+          {(pattern === "RAMP_UP" || pattern === "SPIKE") && users < 2 && (
+            <p style={{ color: "#e05252", fontSize: 12, marginTop: 8 }}>
+              {pattern === "RAMP_UP" ? "Ramp-up" : "Spike"} requires at least 2 users.
+            </p>
+          )}
         </section>
 
+        {/* ── confirm ── */}
         <div className="confirmation">
           <div>
             <p className="eyebrow">READY TO RUN</p>
-            <strong>{pattern} · {users} VUs · {duration}s</strong>
-            <span>{url}</span>
+            <strong>{method} {url}</strong>
+            <span>
+              {users} VUs · {duration}s · {pattern.toLowerCase().replace("_", "-")}
+              {thinkMs > 0 ? ` · ${thinkMs}ms think time` : ""}
+              {rpsHint !== null && thinkMs > 0 ? ` · ≈${rpsHint} req/s max per user` : ""}
+            </span>
           </div>
-          <Button className="amber-button" disabled={busy} onClick={start}>
+          <Button className="amber-button" disabled={busy || (pattern !== "BASELINE" && users < 2)} onClick={start}>
             <Play size={15} fill="currentColor" /> {busy ? "Starting…" : "Confirm & run"}
           </Button>
+        </div>
+
+        <div className="guardrail" style={{ marginTop: 16 }}>
+          <ShieldCheck size={17} />
+          <div>
+            <strong>Target restrictions</strong>
+            <span>Only HTTP(S) on localhost or demo-service by default. 169.254.x.x is always blocked. Redirects are not followed.</span>
+          </div>
         </div>
       </div>
     </Layout>

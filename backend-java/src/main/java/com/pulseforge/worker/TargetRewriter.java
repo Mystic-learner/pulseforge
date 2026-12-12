@@ -53,20 +53,28 @@ public final class TargetRewriter {
         if (demoServiceUrl == null || demoServiceUrl.isBlank()) {
             return target;
         }
-        URI demo = URI.create(demoServiceUrl);
-        if (!isLoopback(target.getHost()) || isLoopback(demo.getHost())) {
+        if (!isLoopback(target.getHost())) {
             return target;
         }
-        int port = demo.getPort() > 0 ? demo.getPort() : target.getPort();
+        // target is loopback
+        URI demo = URI.create(demoServiceUrl);
+        if (isLoopback(demo.getHost())) {
+            // Both loopback = running outside Docker; no rewrite needed.
+            return target;
+        }
+        // We're inside Docker. Only rewrite the port that matches the bundled demo service.
+        int targetPort = target.getPort() > 0 ? target.getPort() : 80;
+        int demoPort   = demo.getPort()   > 0 ? demo.getPort()   : 8081;
+        if (targetPort != demoPort) {
+            throw new IllegalArgumentException(
+                "Inside Docker, localhost refers to the API container. "
+                + "Use host.docker.internal:" + targetPort + " to reach a service on your machine."
+            );
+        }
         try {
             return new URI(
-                demo.getScheme(),
-                null,
-                demo.getHost(),
-                port,
-                target.getPath(),
-                target.getQuery(),
-                target.getFragment()
+                demo.getScheme(), null, demo.getHost(), demoPort,
+                target.getPath(), target.getQuery(), target.getFragment()
             );
         } catch (Exception ex) {
             throw new IllegalArgumentException("Could not resolve demo target", ex);
@@ -74,23 +82,15 @@ public final class TargetRewriter {
     }
 
     static boolean isLoopback(String host) {
-        if (host == null) {
-            return false;
-        }
+        if (host == null) return false;
         return host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("::1");
     }
 
     static boolean isLinkLocal(String host) {
-        if (host == null) {
-            return false;
-        }
-        // 169.254.x.x — link-local range used by cloud metadata services (AWS, GCP, Azure)
-        if (host.startsWith("169.254.")) {
-            return true;
-        }
+        if (host == null) return false;
+        if (host.startsWith("169.254.")) return true;
         try {
-            InetAddress addr = InetAddress.getByName(host);
-            return addr.isLinkLocalAddress();
+            return InetAddress.getByName(host).isLinkLocalAddress();
         } catch (Exception ex) {
             return false;
         }

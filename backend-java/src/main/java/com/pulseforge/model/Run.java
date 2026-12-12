@@ -11,6 +11,7 @@ public class Run {
     private Instant startedAt;
     private Instant finishedAt;
     private String failureReason;
+    private String resolvedUrl;
 
     public Run() {}
 
@@ -45,4 +46,8 @@ public class Run {
 
     public String getFailureReason() { return failureReason; }
     public void setFailureReason(String failureReason) { this.failureReason = failureReason; }
+
+    public String getResolvedUrl() { return resolvedUrl; }
+    public void setResolvedUrl(String resolvedUrl) { this.resolvedUrl = resolvedUrl; }
 }
+

@@ -11,10 +11,11 @@ public class RunRequest {
     private String method = "GET";
     private int users = 5;
     private int durationSeconds = 10;
-    private String pattern = "baseline";
+    private String pattern = "BASELINE";
     @JsonDeserialize(using = HeadersDeserializer.class)
     private Map<String, String> headers = new LinkedHashMap<>();
     private String body = "";
+    private int thinkTimeMs = 0;
 
     public RunRequest() {}
 
@@ -43,4 +44,7 @@ public class RunRequest {
 
     public String getBody() { return body; }
     public void setBody(String body) { this.body = body; }
+
+    public int getThinkTimeMs() { return thinkTimeMs; }
+    public void setThinkTimeMs(int thinkTimeMs) { this.thinkTimeMs = thinkTimeMs; }
 }

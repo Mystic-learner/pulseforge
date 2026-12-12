@@ -2,10 +2,12 @@ package com.pulseforge.service;
 
 import com.pulseforge.model.Metrics;
 import com.pulseforge.model.Observation;
+import com.pulseforge.model.Pattern;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunStatus;
 import com.pulseforge.repository.RunRepository;
+import com.pulseforge.worker.HeaderMasker;
 import com.pulseforge.worker.LoadWorker;
 import com.pulseforge.worker.MetricAggregator;
 import com.pulseforge.worker.TargetRewriter;
@@ -16,6 +18,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -35,6 +38,7 @@ public class RunService {
     private final int maxUsers;
     private final int maxDurationSeconds;
     private final boolean allowAnyHost;
+    private final String demoServiceUrl;
 
     public RunService(
         RunRepository runs,
@@ -42,7 +46,8 @@ public class RunService {
         ExecutorService workerPool,
         @Value("${pulseforge.max-users:500}") int maxUsers,
         @Value("${pulseforge.max-duration-seconds:600}") int maxDurationSeconds,
-        @Value("${pulseforge.allow-any-host:false}") boolean allowAnyHost
+        @Value("${pulseforge.allow-any-host:false}") boolean allowAnyHost,
+        @Value("${demo.service.url:http://localhost:8081}") String demoServiceUrl
     ) {
         this.runs = runs;
         this.worker = worker;
@@ -50,10 +55,11 @@ public class RunService {
         this.maxUsers = maxUsers;
         this.maxDurationSeconds = maxDurationSeconds;
         this.allowAnyHost = allowAnyHost;
+        this.demoServiceUrl = demoServiceUrl;
     }
 
     public List<Run> getAllRuns() {
-        return runs.findAllNewestFirst();
+        return runs.findAllNewestFirst().stream().map(this::maskHeaders).toList();
     }
 
     public Run createRun(RunRequest request) {
@@ -66,14 +72,12 @@ public class RunService {
             Instant.now()
         );
         runs.insert(run);
-        return run;
+        return maskHeaders(run);
     }
 
     public void startRun(String id) {
         Run run = runs.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Run not found"));
-        if (run.getStatus() == RunStatus.RUNNING) {
-            return;
-        }
+        if (run.getStatus() == RunStatus.RUNNING) return;
         if (run.getStatus() == RunStatus.COMPLETED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Run already completed");
         }
@@ -81,6 +85,8 @@ public class RunService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Run has already failed");
         }
         validate(run.getRequest());
+        URI resolved = TargetRewriter.resolve(run.getRequest().getUrl(), demoServiceUrl, allowAnyHost);
+        run.setResolvedUrl(resolved.toString());
         run.setStatus(RunStatus.RUNNING);
         run.setStartedAt(Instant.now());
         runs.update(run);
@@ -88,14 +94,12 @@ public class RunService {
     }
 
     public Run getRun(String id) {
-        return runs.findById(id).orElse(null);
+        return runs.findById(id).map(this::maskHeaders).orElse(null);
     }
 
     public Map<String, Object> getAnalysis(String id) {
         Run run = runs.findById(id).orElse(null);
-        if (run == null) {
-            return null;
-        }
+        if (run == null) return null;
         Metrics metrics = run.getMetrics() == null ? new Metrics() : run.getMetrics();
         Map<String, Object> analysis = new LinkedHashMap<>();
         if (metrics.getRequestCount() <= 0) {
@@ -138,35 +142,63 @@ public class RunService {
 
     private void persistProgress(Run run, List<Observation> observations, Instant started) {
         Duration window = Duration.between(started, Instant.now());
-        if (window.isZero() || window.isNegative()) {
-            window = Duration.ofMillis(1);
-        }
+        if (window.isZero() || window.isNegative()) window = Duration.ofMillis(1);
         run.setMetrics(MetricAggregator.from(observations, window));
         runs.update(run);
     }
 
     void validate(RunRequest request) {
         TargetRewriter.requireHttp(request.getUrl(), allowAnyHost);
+
         if (request.getUsers() < 1 || request.getUsers() > maxUsers) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Users must be between 1 and " + maxUsers);
         }
         if (request.getDurationSeconds() < 1 || request.getDurationSeconds() > maxDurationSeconds) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Duration must be between 1 and " + maxDurationSeconds + " seconds");
         }
+        if (request.getThinkTimeMs() < 0 || request.getThinkTimeMs() > 5000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Think time must be between 0 and 5000 ms");
+        }
+
         String method = request.getMethod() == null ? "GET" : request.getMethod().trim().toUpperCase();
         if (!List.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD").contains(method)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported HTTP method");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported HTTP method: " + method);
         }
         request.setMethod(method);
+
         if (request.getName() == null || request.getName().isBlank()) {
             request.setName(method + " " + request.getUrl());
         }
+
+        // Validate and normalize pattern — unknown values → 400
+        Pattern pattern = Pattern.fromValue(request.getPattern());
+        request.setPattern(pattern.name());
+
+        if ((pattern == Pattern.RAMP_UP || pattern == Pattern.SPIKE) && request.getUsers() < 2) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, pattern.name() + " requires at least 2 users");
+        }
+
+        // Block forbidden headers
+        if (request.getHeaders() != null) {
+            for (String name : request.getHeaders().keySet()) {
+                if (HeaderMasker.isForbidden(name)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Header '" + name + "' is not allowed");
+                }
+            }
+        }
+    }
+
+    private Run maskHeaders(Run run) {
+        if (run == null) return null;
+        RunRequest req = run.getRequest();
+        if (req != null && req.getHeaders() != null) {
+            req.setHeaders(HeaderMasker.mask(req.getHeaders()));
+        }
+        return run;
     }
 
     private static String round(Double value) {
-        if (value == null) {
-            return "n/a";
-        }
+        if (value == null) return "n/a";
         return String.format(java.util.Locale.ROOT, "%.2f", value);
     }
 }

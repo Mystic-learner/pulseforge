@@ -1,4 +1,4 @@
-import type { Run, Analysis } from "@/types";
+import type { Run, Analysis, PreviewPoint } from "@/types";
 
 const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
 
@@ -40,6 +40,7 @@ export const api = {
     users: number;
     durationSeconds: number;
     pattern: string;
+    thinkTimeMs: number;
     headers: Record<string, string>;
     body: string;
   }): Promise<Run> {
@@ -54,6 +55,9 @@ export const api = {
   },
   getAnalysis(id: string): Promise<Analysis> {
     return request(`/runs/${id}/analysis`);
+  },
+  getPatternPreview(pattern: string, users: number, duration: number): Promise<PreviewPoint[]> {
+    return request(`/patterns/preview?pattern=${encodeURIComponent(pattern)}&users=${users}&duration=${duration}`);
   },
 };
 

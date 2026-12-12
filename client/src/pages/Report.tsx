@@ -25,7 +25,10 @@ export default function Report() {
           <div>
             <div className="heading-kicker"><span className="signal-bar" /> PERFORMANCE REPORT</div>
             <h1>{run ? run.request.name : "No data available"}</h1>
-            <p className="lede">Only observed request and response data is eligible for this report.</p>
+            <p className="lede">
+              Each user sends the next request immediately after the previous one finishes (or after the think time).
+              A request counts as success only for a 2xx status.
+            </p>
           </div>
         </div>
 
@@ -36,7 +39,7 @@ export default function Report() {
             </Status>
             <h2>{run ? "Measured run evidence" : "No data available"}</h2>
             <p>{run
-              ? `${fmt(m.requestCount)} requests observed, with ${fmt(m.errorCount)} errors and real response timing.`
+              ? `${fmt(m.requestCount)} requests observed, ${fmt(m.errorCount)} errors, real response timing.`
               : "Run a test to generate a report from actual responses."
             }</p>
             {run?.failureReason && <p style={{ color: "#e05252", marginTop: "0.5rem" }}>{run.failureReason}</p>}
@@ -53,15 +56,17 @@ export default function Report() {
             </div>
             <div className="summary-table">
               {([
-                ["Target", run?.request.url],
-                ["Method", run?.request.method],
-                ["Pattern", run?.request.pattern],
-                ["Users", run ? String(run.request.users) : null],
-                ["Duration", run ? `${run.request.durationSeconds}s` : null],
-                ["Requests", m.requestCount ? fmt(m.requestCount) : null],
-                ["Latency", m.p95Ms !== null ? `avg ${fmt(m.avgLatencyMs, " ms")} · p50 ${fmt(m.p50Ms, " ms")} · p95 ${fmt(m.p95Ms, " ms")} · p99 ${fmt(m.p99Ms, " ms")}` : null],
-                ["Throughput", fmt(m.throughput, " req/s")],
-                ["Error rate", fmt(m.errorRate === null ? null : m.errorRate * 100, "%")],
+                ["Requested target",  run?.request.url],
+                ["Resolved target",   run?.resolvedUrl ?? "—"],
+                ["Method",            run?.request.method],
+                ["Pattern",           run?.request.pattern?.toLowerCase().replace("_", "-")],
+                ["Users",             run ? String(run.request.users) : null],
+                ["Duration",          run ? `${run.request.durationSeconds}s` : null],
+                ["Think time",        run ? `${run.request.thinkTimeMs ?? 0} ms` : null],
+                ["Requests",          m.requestCount ? fmt(m.requestCount) : null],
+                ["Latency",           m.p95Ms !== null ? `avg ${fmt(m.avgLatencyMs, " ms")} · p50 ${fmt(m.p50Ms, " ms")} · p95 ${fmt(m.p95Ms, " ms")} · p99 ${fmt(m.p99Ms, " ms")}` : null],
+                ["Throughput",        fmt(m.throughput, " req/s")],
+                ["Error rate",        fmt(m.errorRate === null ? null : m.errorRate * 100, "%")],
               ] as [string, string | null | undefined][]).map(([k, v]) => (
                 <div key={k}>
                   <span>{k}</span>

@@ -2,6 +2,68 @@
 
 ---
 
+## Feature 2 — Full test form, real patterns, safe targets
+
+### Backend
+
+**Pattern enum (2.2)**
+- Added `Pattern` enum (`BASELINE`, `RAMP_UP`, `SPIKE`) — unknown values now return 400 instead of silently running as baseline; `"rampup"` (no separator) is explicitly rejected
+- `Pattern.fromValue()` is case-insensitive and accepts hyphens (`ramp-up` → `RAMP_UP`)
+
+**PatternScheduler (2.2)**
+- New `PatternScheduler` utility with two pure functions shared by both the worker and the preview endpoint, so the chart can't lie
+  - `schedule(pattern, index, users, durationSeconds)` → `VuSchedule(startMs, stopMs)` per VU
+  - `preview(pattern, users, durationSeconds)` → `[{second, activeUsers}]` list
+- Baseline: all VUs start at 0, run full duration
+- Ramp-up: VUs join evenly across first half; all stay until the end
+- Spike: 10% steady crowd (min 1) runs full duration; remaining VUs only active from 40%–70%
+
+**LoadWorker (2.2)**
+- Replaced `rampDelayMs` with `PatternScheduler.schedule()` — each VU has its own `startMs` and `stopMs`
+- Added think-time support: VU sleeps `thinkTimeMs` between requests
+
+**TargetRewriter fix (2.3)**
+- Fixed silent wrong-server bug: only `localhost:8081` is rewritten to `demo-service:8081`
+- Any other loopback port inside Docker throws: `"Inside Docker, localhost refers to the API container. Use host.docker.internal:PORT."`
+
+**HeaderMasker (2.4)**
+- New `HeaderMasker` — blocks forbidden headers, detects sensitive headers, masks values as `••••••`
+- `getAllRuns()`, `createRun()`, `getRun()` all mask headers before returning JSON
+
+**Validation additions**
+- Forbidden headers, unknown pattern, `RAMP_UP`/`SPIKE` with <2 users, think time >5000ms all return 400
+
+**New DB columns (V3)**
+- `think_time_ms INT NOT NULL DEFAULT 0`
+- `resolved_url TEXT` — address the worker actually called
+
+**New endpoint**
+- `GET /api/patterns/preview?pattern=&users=&duration=` — returns `[{second, activeUsers}]`
+
+---
+
+### Frontend
+
+**Configure page — full rebuild (2.1)**
+- Demo presets dropdown, URL with host hint, method selector, headers add/remove rows, body for POST/PUT/PATCH, users slider, duration, think time slider, pattern cards with crowd-shape preview chart
+- Confirm box shows method, URL, VUs, duration, pattern, think time
+- Pre-fill from re-run via `sessionStorage`; forbidden headers blocked client-side before submit
+
+**Runs page (2.3)**
+- Shows `resolvedUrl` column; Re-run button pre-fills Configure form
+
+**Report page (2.3)**
+- Shows "Requested target" and "Resolved target"; shows think time; updated lede explains load generation
+
+---
+
+### Tests
+
+- `RealLoadWorkerTest` — fixed broken `Run` constructor (Feature 1 `RunStatus` enum); added link-local rejection, `localhost:9000` Docker error, outside-Docker pass-through tests
+- `PatternSchedulerTest` — new: all three patterns, preview shape, case-insensitive parsing, `"rampup"` rejection
+
+---
+
 ## Feature 1 — Honest base, crash recovery, UI cleanup
 
 ### Backend
