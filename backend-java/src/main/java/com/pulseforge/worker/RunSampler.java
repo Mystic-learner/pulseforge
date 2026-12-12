@@ -11,11 +11,13 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.IntSupplier;
 
 public class RunSampler {
     private static final long MAX_LATENCY_MS = 60_000L;
 
     private final List<Map<String, Object>> vuCountBySecond;
+    private final IntSupplier activeUsersSupplier; // non-null only in stepped mode
     private final Histogram histogram = new Histogram(MAX_LATENCY_MS, 3);
     private final ConcurrentLinkedQueue<Observation> incoming = new ConcurrentLinkedQueue<>();
     // Wall-clock start for accurate throughput — not tick count, which includes extra flush ticks.
@@ -25,8 +27,19 @@ public class RunSampler {
     private long totalRequests = 0;
     private long totalErrors = 0;
 
+    /** Pattern-based mode: VU schedule is precomputed from the pattern. */
     public RunSampler(Pattern pattern, int users, int durationSeconds) {
         this.vuCountBySecond = PatternScheduler.preview(pattern, users, durationSeconds);
+        this.activeUsersSupplier = null;
+    }
+
+    /**
+     * Stepped mode: caller owns an {@link IntSupplier} (e.g. {@code AtomicInteger::get})
+     * and updates it at each step boundary. The sampler polls it on every tick.
+     */
+    public RunSampler(IntSupplier activeUsersSupplier) {
+        this.activeUsersSupplier = activeUsersSupplier;
+        this.vuCountBySecond = null;
     }
 
     /** Called from worker virtual threads — lock-free. */
@@ -38,10 +51,16 @@ public class RunSampler {
     public synchronized Sample tick() {
         List<Observation> window = drain();
         int s = second++;
-        int active = s < vuCountBySecond.size()
-            ? (int) vuCountBySecond.get(s).get("activeUsers") : 0;
-
         int req = window.size();
+
+        int active;
+        if (activeUsersSupplier != null) {
+            active = activeUsersSupplier.getAsInt();
+        } else {
+            active = s < vuCountBySecond.size()
+                ? (int) vuCountBySecond.get(s).get("activeUsers") : 0;
+        }
+
         if (req == 0) return null;
 
         int err    = (int) window.stream().filter(o -> !o.success()).count();
