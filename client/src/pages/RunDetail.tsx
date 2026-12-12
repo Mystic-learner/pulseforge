@@ -92,6 +92,7 @@ export default function RunDetail() {
   const [run, setRun] = useState<Run | null>(null);
   const [historicSamples, setHistoricSamples] = useState<Sample[]>([]);
   const [historicSteps, setHistoricSteps]     = useState<RunStepResult[]>([]);
+  const [stepOutcome, setStepOutcome]         = useState<{ outcome: string; safeUsers: number | null; breakUsers: number | null } | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [stopping, setStopping] = useState(false);
   const [verdict, setVerdict] = useState<VerdictResponse | null>(null);
@@ -119,7 +120,10 @@ export default function RunDetail() {
     if (run.status === "QUEUED") return;
     api.getSamples(id).then(r => setHistoricSamples(r.samples)).catch(() => {});
     if (run.request.stepPlan) {
-      api.getSteps(id).then(r => setHistoricSteps(r.steps)).catch(() => {});
+      api.getSteps(id).then(r => {
+        setHistoricSteps(r.steps);
+        if (r.outcome) setStepOutcome({ outcome: r.outcome, safeUsers: r.safeUsers ?? null, breakUsers: r.breakUsers ?? null });
+      }).catch(() => {});
     }
   }, [id, isLive, run?.status]);
 
@@ -241,6 +245,11 @@ export default function RunDetail() {
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <ConnectionBadge live={isLive} state={connectionState} />
             {displayStatus && displayStatus !== "RUNNING" && <Status tone={statusTone}>{displayStatus.toLowerCase()}</Status>}
+            {isTerminal && id && (
+              <Button className="ghost-button" onClick={() => navigate(`/runs/${id}/report`)} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                View Report
+              </Button>
+            )}
             {!isLive && id && !isStepRun && (
               <a href={api.samplesUrl(id)} download>
                 <Button className="ghost-button" style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -381,28 +390,54 @@ export default function RunDetail() {
             </div>
 
             {/* Result banner — shown when run is finished */}
-            {isTerminal && steps.length > 0 && (
-              <div style={{
-                display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", marginBottom: 16,
-                border: `1px solid ${failStep ? "#633c34" : "#345348"}`,
-                background: failStep ? "#301f1d" : "#1e2b27",
-                borderRadius: 3,
-              }}>
-                <span style={{ fontSize: 20 }}>{failStep ? "⚠" : "✓"}</span>
-                <div>
-                  <strong style={{ display: "block", fontSize: 13, color: failStep ? "#d98875" : "#87c7aa" }}>
-                    {failStep
-                      ? `Breaking point: ${failStep.users} VUs`
-                      : `No breaking point found`}
-                  </strong>
-                  <span style={{ display: "block", fontSize: 11, color: "#8b928e", marginTop: 2 }}>
-                    {failStep
-                      ? `SLO violated at ${failStep.users} virtual users${failStep.humanReason ? ` — ${failStep.humanReason}` : ""}`
-                      : `System held up to ${maxTestedVUs} VUs within SLO`}
-                  </span>
+            {isTerminal && steps.length > 0 && (() => {
+              const outcome = stepOutcome?.outcome;
+              const safeUsers = stepOutcome?.safeUsers;
+              const breakUsers = stepOutcome?.breakUsers ?? failStep?.users;
+              const isFail = outcome === "BREAKING_POINT_FOUND" || outcome === "FAILS_AT_START" || (!outcome && !!failStep);
+              const bannerText = outcome === "BREAKING_POINT_FOUND"
+                ? `Breaking point: ${breakUsers} VUs`
+                : outcome === "FAILS_AT_START"
+                ? `Failed from the first step (${breakUsers} VUs)`
+                : outcome === "UNCONFIRMED_BREAK"
+                ? "Break unconfirmed"
+                : outcome === "INSUFFICIENT_DATA"
+                ? "Insufficient data"
+                : outcome === "CANCELLED"
+                ? "Run cancelled"
+                : failStep
+                ? `Breaking point: ${failStep.users} VUs`
+                : "No breaking point found";
+              const detailText = outcome === "BREAKING_POINT_FOUND" && safeUsers != null
+                ? `Safe up to ${safeUsers} VUs`
+                : outcome === "UNCONFIRMED_BREAK"
+                ? "Run ended before enough consecutive failures"
+                : outcome === "INSUFFICIENT_DATA"
+                ? "No step collected enough requests"
+                : outcome === "CANCELLED"
+                ? "Results reflect completed steps only"
+                : failStep
+                ? `SLO violated at ${failStep.users} VUs${failStep.humanReason ? ` — ${failStep.humanReason}` : ""}`
+                : `System held up to ${maxTestedVUs} VUs within SLO`;
+              return (
+                <div style={{
+                  display: "flex", alignItems: "flex-start", gap: 12, padding: "10px 14px", marginBottom: 16,
+                  border: `1px solid ${isFail ? "#633c34" : "#345348"}`,
+                  background: isFail ? "#301f1d" : "#1e2b27",
+                  borderRadius: 3,
+                }}>
+                  <span style={{ fontSize: 20, marginTop: 1 }}>{isFail ? "⚠" : "✓"}</span>
+                  <div>
+                    <strong style={{ display: "block", fontSize: 13, color: isFail ? "#d98875" : "#87c7aa" }}>
+                      {bannerText}
+                    </strong>
+                    <span style={{ display: "block", fontSize: 11, color: "#8b928e", marginTop: 2 }}>
+                      {detailText}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Staircase BarChart */}
             <div>
@@ -510,8 +545,8 @@ export default function RunDetail() {
 
         <div style={{ marginTop: "1.5rem", display: "flex", gap: 12 }}>
           <button className="text-link" onClick={() => navigate("/runs")}>← Run history</button>
-          {displayStatus && displayStatus !== "RUNNING" && (
-            <button className="text-link" onClick={() => navigate("/report")}>View full report →</button>
+          {isTerminal && id && (
+            <button className="text-link" onClick={() => navigate(`/runs/${id}/report`)}>View full report →</button>
           )}
         </div>
       </div>

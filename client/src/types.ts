@@ -152,6 +152,77 @@ export type Analysis = {
   evidence: string[];
 };
 
+export type Evidence = {
+  label: string;
+  value: string;
+  unit: string;
+};
+
+export type Finding = {
+  id: string;
+  severity: "INFO" | "WARNING" | "CRITICAL";
+  title: string;
+  statement: string;
+  evidence: Evidence[];
+};
+
+export type ReportModel = {
+  schemaVersion: string;
+  ruleSetVersion: string;
+  generatedAt: string;
+  runId: string;
+  runName: string;
+  status: RunStatus;
+  verdict: "PASS" | "FAIL" | "NO_DATA" | null;
+  partial: boolean;
+  samplesComplete: boolean;
+  testConfig: {
+    target: string;
+    method: string;
+    pattern: string;
+    users: string;
+    durationSeconds: number | null;
+    thinkTimeMs: number;
+    headerNames: string[];
+  };
+  keyNumbers: {
+    requests: number;
+    successRate: number | null;
+    p50Ms: number | null;
+    p95Ms: number | null;
+    p99Ms: number | null;
+    throughput: number | null;
+    errorCount: number;
+    actualDurationSeconds: number | null;
+  };
+  findings: Finding[];
+  sloRules: RuleResult[] | null;
+  errorBreakdown: {
+    total: number;
+    errors4xx: number;
+    errors5xx: number;
+    errorsNetwork: number;
+    firstErrorAtSecond: number | null;
+    usersAtFirstError: number | null;
+  };
+  stepReport: {
+    outcome: string;
+    safeUsers: number | null;
+    breakUsers: number | null;
+    steps: Array<{
+      stepIndex: number;
+      users: number;
+      verdict: "PASS" | "FAIL" | "NO_DATA";
+      requests: number;
+      p95Ms: number | null;
+      errorRate: number | null;
+      machineReason: string | null;
+      humanReason: string | null;
+    }>;
+  } | null;
+  limits: Array<{ id: string; text: string }>;
+};
+
 export type PreviewPoint = {
   second: number;
   activeUsers: number;

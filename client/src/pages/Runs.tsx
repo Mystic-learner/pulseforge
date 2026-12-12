@@ -77,7 +77,7 @@ export default function Runs() {
                   {r.status.toLowerCase()}
                 </Status>
                 {r.verdict && (
-                  <span style={{ marginLeft: 4, display: "inline-block" }}>
+                  <span style={{ marginLeft: 4, display: "inline-block" }} onClick={e => { e.stopPropagation(); navigate(`/runs/${r.id}/report`); }} title="View report">
                     <Status tone={r.verdict === "PASS" ? "green" : r.verdict === "FAIL" ? "red" : "amber"}>
                       {r.verdict}
                     </Status>

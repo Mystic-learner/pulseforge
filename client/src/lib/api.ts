@@ -1,4 +1,4 @@
-import type { Run, Analysis, PreviewPoint, Sample, StepPlan, RunStepResult, SloProfile, SloRules, VerdictResponse } from "@/types";
+import type { Run, Analysis, PreviewPoint, Sample, StepPlan, RunStepResult, SloProfile, SloRules, VerdictResponse, ReportModel } from "@/types";
 
 const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
 
@@ -64,7 +64,7 @@ export const api = {
   getSamples(id: string): Promise<{ samples: Sample[]; complete: boolean }> {
     return request(`/runs/${id}/samples`);
   },
-  getSteps(id: string): Promise<{ plan: StepPlan | null; steps: RunStepResult[] }> {
+  getSteps(id: string): Promise<{ plan: StepPlan | null; steps: RunStepResult[]; outcome?: string; safeUsers?: number | null; breakUsers?: number | null }> {
     return request(`/runs/${id}/steps`);
   },
   samplesUrl(id: string): string {
@@ -107,6 +107,19 @@ export const api = {
   },
   whatIfVerdict(id: string, slo: Partial<SloRules> & { minRequests?: number }): Promise<VerdictResponse> {
     return request(`/runs/${id}/verdict/what-if`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(slo) });
+  },
+  // Report
+  getReport(id: string): Promise<ReportModel> {
+    return request(`/runs/${id}/report`);
+  },
+  reportHtmlUrl(id: string): string {
+    return `${BASE}/runs/${id}/report.html`;
+  },
+  reportHtmlDownloadUrl(id: string): string {
+    return `${BASE}/runs/${id}/report.html?download=true`;
+  },
+  reportMdUrl(id: string): string {
+    return `${BASE}/runs/${id}/report.md`;
   },
 };
 
