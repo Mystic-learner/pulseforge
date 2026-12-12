@@ -48,8 +48,8 @@ public class LoadWorker {
         this.allowAnyHost = allowAnyHost;
     }
 
-    // Package-private convenience constructor for unit tests.
-    LoadWorker(HttpClient httpClient, String demoServiceUrl, int requestTimeoutSeconds) {
+    // Test-only convenience constructor — allows any host, skips Spring injection.
+    public LoadWorker(HttpClient httpClient, String demoServiceUrl, int requestTimeoutSeconds) {
         this(httpClient, demoServiceUrl, requestTimeoutSeconds, true);
     }
 
