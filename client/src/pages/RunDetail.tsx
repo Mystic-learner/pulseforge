@@ -48,7 +48,7 @@ function RunChart({ samples }: { samples: Sample[] }) {
   if (!data.length) return <div className="no-data">No data yet<span>Samples appear as requests complete.</span></div>;
   return (
     <ResponsiveContainer width="100%" height={260}>
-      <ComposedChart data={data} isAnimationActive={false}>
+      <ComposedChart data={data}>
         <CartesianGrid stroke="#293039" strokeDasharray="2 5" vertical={false} />
         <XAxis dataKey="second" tick={{ fill: "#78818b", fontSize: 11 }} axisLine={false} tickLine={false} />
         <YAxis yAxisId="lat" tick={{ fill: "#78818b", fontSize: 11 }} axisLine={false} tickLine={false}
@@ -368,7 +368,7 @@ export default function RunDetail() {
             <div className="panel-head"><div><p className="eyebrow">ACTIVE USERS</p><p className="muted">Crowd shape</p></div></div>
             {samples.length ? (
               <ResponsiveContainer width="100%" height={120}>
-                <AreaChart data={samples} isAnimationActive={false}>
+                <AreaChart data={samples}>
                   <XAxis dataKey="second" tick={{ fill: "#78818b", fontSize: 10 }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fill: "#78818b", fontSize: 10 }} axisLine={false} tickLine={false} />
                   <Tooltip isAnimationActive={false} contentStyle={{ background: "#171b20", border: "1px solid #343b43", fontSize: 12 }} />
@@ -382,7 +382,7 @@ export default function RunDetail() {
             <div className="panel-head"><div><p className="eyebrow">ERRORS PER SECOND</p><p className="muted">Non-2xx and transport failures</p></div></div>
             {samples.length ? (
               <ResponsiveContainer width="100%" height={120}>
-                <ComposedChart data={samples} isAnimationActive={false}>
+                <ComposedChart data={samples}>
                   <XAxis dataKey="second" tick={{ fill: "#78818b", fontSize: 10 }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fill: "#e05252", fontSize: 10 }} axisLine={false} tickLine={false} />
                   <Tooltip isAnimationActive={false} contentStyle={{ background: "#171b20", border: "1px solid #343b43", fontSize: 12 }} />
