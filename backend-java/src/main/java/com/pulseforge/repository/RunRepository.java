@@ -66,6 +66,7 @@ public class RunRepository {
         try { run.setSloProfileName(rs.getString("slo_profile_name")); } catch (Exception ignored) {}
         try { run.setVerdict(rs.getString("verdict")); } catch (Exception ignored) {}
         try { run.setVerdictJson(rs.getString("verdict_json")); } catch (Exception ignored) {}
+        try { run.setIsBaseline(rs.getBoolean("is_baseline")); } catch (Exception ignored) {}
         return run;
     };
 
@@ -207,6 +208,20 @@ public class RunRepository {
             "SELECT verdict_json FROM runs WHERE id = ?",
             (rs, n) -> rs.getString("verdict_json"), id);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public void setIsBaseline(String id, boolean value) {
+        jdbc.update("UPDATE runs SET is_baseline = ? WHERE id = ?", value, id);
+    }
+
+    public List<Run> findAllBaselines() {
+        return jdbc.query("SELECT * FROM runs WHERE is_baseline = true", mapper);
+    }
+
+    public List<Run> findCompletedNewestFirst(int limit) {
+        return jdbc.query(
+            "SELECT * FROM runs WHERE status = 'COMPLETED' ORDER BY created_at DESC LIMIT ?",
+            mapper, limit);
     }
 
     public List<Run> findLastCompletedNonStep(int limit) {

@@ -1,6 +1,7 @@
 package com.pulseforge.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
 
 public class Run {
@@ -19,6 +20,7 @@ public class Run {
     private String verdict;           // "PASS"/"FAIL"/"NO_DATA"/null — fast column for list queries
     @JsonIgnore
     private String verdictJson;       // serialized RunVerdict (without timeline) — not in API responses
+    private boolean isBaseline = false;
 
     public Run() {}
 
@@ -72,5 +74,9 @@ public class Run {
     @JsonIgnore
     public String getVerdictJson() { return verdictJson; }
     public void setVerdictJson(String verdictJson) { this.verdictJson = verdictJson; }
+
+    @JsonProperty("isBaseline")
+    public boolean isBaseline() { return isBaseline; }
+    public void setIsBaseline(boolean isBaseline) { this.isBaseline = isBaseline; }
 }
 
