@@ -7,13 +7,16 @@ import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunSample;
 import com.pulseforge.model.RunStatus;
 import com.pulseforge.model.Sample;
+import com.pulseforge.model.StepPlan;
 import com.pulseforge.repository.RunRepository;
 import com.pulseforge.repository.RunSampleRepository;
+import com.pulseforge.repository.RunStepRepository;
 import com.pulseforge.worker.HeaderMasker;
 import com.pulseforge.worker.LoadWorker;
 import com.pulseforge.worker.RunEventBus;
 import com.pulseforge.worker.RunSampler;
 import com.pulseforge.worker.SampleWriter;
+import com.pulseforge.worker.StepRunner;
 import com.pulseforge.worker.TargetRewriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +40,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Service
 public class RunService {
@@ -44,7 +48,9 @@ public class RunService {
 
     private final RunRepository runs;
     private final RunSampleRepository sampleRepo;
+    private final RunStepRepository stepRepo;
     private final LoadWorker worker;
+    private final StepRunner stepRunner;
     private final ExecutorService workerPool;
     private final RunEventBus eventBus;
     private final int maxUsers;
@@ -59,7 +65,9 @@ public class RunService {
     public RunService(
         RunRepository runs,
         RunSampleRepository sampleRepo,
+        RunStepRepository stepRepo,
         LoadWorker worker,
+        StepRunner stepRunner,
         ExecutorService workerPool,
         RunEventBus eventBus,
         @Value("${pulseforge.max-users:500}") int maxUsers,
@@ -69,7 +77,9 @@ public class RunService {
     ) {
         this.runs = runs;
         this.sampleRepo = sampleRepo;
+        this.stepRepo = stepRepo;
         this.worker = worker;
+        this.stepRunner = stepRunner;
         this.workerPool = workerPool;
         this.eventBus = eventBus;
         this.maxUsers = maxUsers;
@@ -103,7 +113,11 @@ public class RunService {
         run.setStatus(RunStatus.RUNNING);
         run.setStartedAt(Instant.now());
         runs.update(run);
-        workerPool.submit(() -> execute(run));
+        if (run.getRequest().getStepPlan() != null) {
+            workerPool.submit(() -> executeStepRun(run));
+        } else {
+            workerPool.submit(() -> execute(run));
+        }
     }
 
     public void stopRun(String id) {
@@ -259,6 +273,73 @@ public class RunService {
         }
     }
 
+    private void executeStepRun(Run run) {
+        StepPlan plan = run.getRequest().getStepPlan();
+        AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        cancelFlags.put(run.getId(), cancelFlag);
+
+        eventBus.initRun(run.getId());
+        AtomicInteger currentVus = new AtomicInteger(plan.startUsers());
+        RunSampler sampler = new RunSampler(currentVus::get);
+        SampleWriter writer = new SampleWriter(sampleRepo, run.getId());
+
+        int[] tick = {0};
+        ScheduledFuture<?> ticker = samplerPool.scheduleAtFixedRate(() -> {
+            try {
+                Sample s = sampler.tick();
+                if (s != null) {
+                    eventBus.publishSample(run.getId(), s);
+                    writer.accept(toRunSample(run.getId(), s));
+                }
+                tick[0]++;
+                if (tick[0] % 5 == 0) {
+                    runs.updateMetrics(run.getId(), sampler.getCumulativeMetrics());
+                }
+            } catch (Exception ex) {
+                log.warn("Sampler tick error for step run {}: {}", run.getId(), ex.getMessage());
+            }
+        }, 1, 1, TimeUnit.SECONDS);
+
+        try {
+            stepRunner.runAllSteps(run, plan, sampler, currentVus, cancelFlag);
+
+            ticker.cancel(false);
+            Sample last = sampler.flush();
+            if (last != null) {
+                eventBus.publishSample(run.getId(), last);
+                writer.accept(toRunSample(run.getId(), last));
+            }
+            writer.flush();
+
+            RunStatus finalStatus = cancelFlag.get() ? RunStatus.CANCELLED : RunStatus.COMPLETED;
+            run.setStatus(finalStatus);
+            run.setFinishedAt(Instant.now());
+            if (cancelFlag.get()) run.setFailureReason("Cancelled by user");
+            run.setSamplesComplete(!writer.hadFailure());
+            run.setMetrics(sampler.getCumulativeMetrics());
+            runs.update(run);
+
+            eventBus.publishStatus(run.getId(), finalStatus, run.getFailureReason());
+            eventBus.publishDone(run.getId(), run);
+
+        } catch (Exception ex) {
+            ticker.cancel(false);
+            writer.flush();
+            log.warn("Step run {} failed: {}", run.getId(), ex.getMessage());
+            run.setStatus(RunStatus.FAILED);
+            run.setFinishedAt(Instant.now());
+            run.setFailureReason(ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
+            run.setSamplesComplete(!writer.hadFailure());
+            run.setMetrics(sampler.getCumulativeMetrics());
+            runs.update(run);
+
+            eventBus.publishStatus(run.getId(), RunStatus.FAILED, run.getFailureReason());
+            eventBus.publishDone(run.getId(), run);
+        } finally {
+            cancelFlags.remove(run.getId());
+        }
+    }
+
     // ── helpers ───────────────────────────────────────────────────────────────
 
     private RunSample toRunSample(String runId, Sample s) {
@@ -289,6 +370,10 @@ public class RunService {
     }
 
     void validate(RunRequest request) {
+        if (request.getStepPlan() != null) {
+            validateStepRequest(request);
+            return;
+        }
         // resolve() covers requireHttp AND the Docker-loopback check; throws IllegalArgumentException → 400
         TargetRewriter.resolve(request.getUrl(), demoServiceUrl, allowAnyHost);
         if (request.getUsers() < 1 || request.getUsers() > maxUsers)
@@ -312,6 +397,29 @@ public class RunService {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Header '" + name + "' is not allowed");
             }
         }
+    }
+
+    private void validateStepRequest(RunRequest request) {
+        TargetRewriter.resolve(request.getUrl(), demoServiceUrl, allowAnyHost);
+        String method = request.getMethod() == null ? "GET" : request.getMethod().trim().toUpperCase();
+        if (!List.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD").contains(method))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported HTTP method: " + method);
+        request.setMethod(method);
+        if (request.getName() == null || request.getName().isBlank())
+            request.setName(method + " " + request.getUrl());
+        if (request.getHeaders() != null) {
+            for (String name : request.getHeaders().keySet()) {
+                if (HeaderMasker.isForbidden(name))
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Header '" + name + "' is not allowed");
+            }
+        }
+        StepPlan plan = request.getStepPlan();
+        StepPlan.validate(plan, maxDurationSeconds);
+        // Backfill display fields from the step plan
+        request.setUsers(plan.maxUsers());
+        request.setDurationSeconds(plan.stepCount() * plan.stepDurationSec());
+        request.setThinkTimeMs(plan.thinkTimeMs());
+        request.setPattern("BASELINE");
     }
 
     private Run maskHeaders(Run run) {

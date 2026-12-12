@@ -16,6 +16,7 @@ public class RunRequest {
     private Map<String, String> headers = new LinkedHashMap<>();
     private String body = "";
     private int thinkTimeMs = 0;
+    private StepPlan stepPlan;
 
     public RunRequest() {}
 
@@ -47,4 +48,7 @@ public class RunRequest {
 
     public int getThinkTimeMs() { return thinkTimeMs; }
     public void setThinkTimeMs(int thinkTimeMs) { this.thinkTimeMs = thinkTimeMs; }
+
+    public StepPlan getStepPlan() { return stepPlan; }
+    public void setStepPlan(StepPlan stepPlan) { this.stepPlan = stepPlan; }
 }

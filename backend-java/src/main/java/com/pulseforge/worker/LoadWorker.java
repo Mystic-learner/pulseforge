@@ -93,6 +93,40 @@ public class LoadWorker {
         log.info("Run {} worker finished", run.getId());
     }
 
+    /**
+     * Runs exactly {@code users} VUs against the run's target for {@code durationSec} seconds
+     * using a flat (BASELINE) load pattern. Used by {@link com.pulseforge.worker.StepRunner}
+     * to drive each warmup and measurement window independently.
+     */
+    public void executeFixed(Run run, int users, int durationSec,
+                             Consumer<Observation> onObservation, AtomicBoolean cancelFlag) {
+        URI target = TargetRewriter.resolve(run.getRequest().getUrl(), demoServiceUrl, allowAnyHost);
+        Instant runStart = Instant.now();
+        long runStartMs = runStart.toEpochMilli();
+        Instant deadline = runStart.plusSeconds(durationSec);
+        long stopMs = (long) durationSec * 1000;
+
+        try (ExecutorService vus = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> futures = new ArrayList<>(users);
+            for (int i = 0; i < users; i++) {
+                futures.add(vus.submit(() ->
+                    driveVu(target, run.getRequest(), runStart, runStartMs, 0, stopMs, onObservation, cancelFlag)
+                ));
+            }
+            while (Instant.now().isBefore(deadline) && !cancelFlag.get()) {
+                sleepQuietly(100);
+            }
+            for (Future<?> future : futures) {
+                try {
+                    future.get(requestTimeout.toMillis() + 2_000, TimeUnit.MILLISECONDS);
+                } catch (Exception ignored) {
+                    future.cancel(true);
+                }
+            }
+            vus.shutdownNow();
+        }
+    }
+
     private void driveVu(
         URI target,
         RunRequest request,

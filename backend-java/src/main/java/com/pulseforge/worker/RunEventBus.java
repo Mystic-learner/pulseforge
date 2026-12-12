@@ -3,6 +3,7 @@ package com.pulseforge.worker;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunStatus;
+import com.pulseforge.model.RunStep;
 import com.pulseforge.model.Sample;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -116,6 +117,21 @@ public class RunEventBus {
         payload.put("status", status.name());
         if (reason != null) payload.put("reason", reason);
         broadcastRaw(runId, "status", id, payload);
+    }
+
+    public void publishStep(String runId, RunStep step) {
+        SampleBuffer buffer = buffers.get(runId);
+        int id = (buffer != null ? buffer.lastId() + 1 : 0) + 1000 + step.stepIndex();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("stepIndex",    step.stepIndex());
+        payload.put("users",        step.users());
+        payload.put("verdict",      step.verdict().name());
+        payload.put("machineReason",step.machineReason());
+        payload.put("humanReason",  step.humanReason());
+        payload.put("requests",     step.requests());
+        payload.put("p95Ms",        step.p95Ms());
+        payload.put("errorRate",    step.errorRate());
+        broadcastRaw(runId, "step", id, payload);
     }
 
     public void publishDone(String runId, Run run) {

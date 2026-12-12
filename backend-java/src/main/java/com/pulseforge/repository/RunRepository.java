@@ -6,6 +6,7 @@ import com.pulseforge.model.Metrics;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunStatus;
+import com.pulseforge.model.StepPlan;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -31,6 +32,7 @@ public class RunRepository {
         request.setHeaders(readHeaders(rs.getString("headers_json")));
         request.setBody(rs.getString("body"));
         request.setThinkTimeMs(rs.getInt("think_time_ms"));
+        request.setStepPlan(readStepPlan(rs.getString("step_plan_json")));
         Metrics metrics = new Metrics();
         metrics.setRequestCount(rs.getInt("request_count"));
         metrics.setSuccessCount(rs.getInt("success_count"));
@@ -70,14 +72,15 @@ public class RunRepository {
             """
             INSERT INTO runs (
               id, name, url, method, users, duration_seconds, pattern, headers_json, body,
-              think_time_ms, status, samples_complete, created_at,
+              think_time_ms, step_plan_json, status, samples_complete, created_at,
               request_count, success_count, error_count,
               avg_latency_ms, p50_ms, p95_ms, p99_ms, throughput, error_rate
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             run.getId(), request.getName(), request.getUrl(), request.getMethod(),
             request.getUsers(), request.getDurationSeconds(), request.getPattern(),
             writeHeaders(request.getHeaders()), request.getBody(), request.getThinkTimeMs(),
+            writeStepPlan(request.getStepPlan()),
             run.getStatus().name(), false, Timestamp.from(run.getCreatedAt()),
             metrics.getRequestCount(), metrics.getSuccessCount(), metrics.getErrorCount(),
             metrics.getAvgLatencyMs(), metrics.getP50Ms(), metrics.getP95Ms(),
@@ -160,6 +163,18 @@ public class RunRepository {
         if (json == null || json.isBlank()) return new LinkedHashMap<>();
         try { return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, String>>() {}); }
         catch (Exception ex) { return new LinkedHashMap<>(); }
+    }
+
+    private String writeStepPlan(StepPlan plan) {
+        if (plan == null) return null;
+        try { return objectMapper.writeValueAsString(plan); }
+        catch (Exception ex) { return null; }
+    }
+
+    private StepPlan readStepPlan(String json) {
+        if (json == null || json.isBlank()) return null;
+        try { return objectMapper.readValue(json, StepPlan.class); }
+        catch (Exception ex) { return null; }
     }
 
     private static Double getNullableDouble(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
