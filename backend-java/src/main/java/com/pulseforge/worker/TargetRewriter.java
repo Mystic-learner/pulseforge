@@ -62,10 +62,16 @@ public final class TargetRewriter {
             // Both loopback = running outside Docker; no rewrite needed.
             return target;
         }
-        // We're inside Docker. Only rewrite the port that matches the bundled demo service.
-        int targetPort = target.getPort() > 0 ? target.getPort() : 80;
-        int demoPort   = demo.getPort()   > 0 ? demo.getPort()   : 8081;
-        if (targetPort != demoPort) {
+        // We're inside Docker (or deployed). Only rewrite the port that matches the demo service.
+        // portForMatch: what port the preset URLs use to refer to the demo service (8081 by convention,
+        //               or the explicit port in DEMO_SERVICE_URL when one is set).
+        // portForUri:   the port to put in the rewritten URI (-1 = omit = use scheme default,
+        //               which is correct when DEMO_SERVICE_URL has no port, e.g. on Render).
+        int targetPort  = target.getPort() > 0 ? target.getPort() : 80;
+        int demoPort    = demo.getPort();                        // -1 when no port in URL
+        int portForMatch = demoPort > 0 ? demoPort : 8081;      // convention: :8081 → demo
+        int portForUri   = demoPort;                             // -1 → scheme default (443/80)
+        if (targetPort != portForMatch) {
             throw new IllegalArgumentException(
                 "Inside Docker, localhost refers to the API container. "
                 + "Use host.docker.internal:" + targetPort + " to reach a service on your machine."
@@ -73,7 +79,7 @@ public final class TargetRewriter {
         }
         try {
             return new URI(
-                demo.getScheme(), null, demo.getHost(), demoPort,
+                demo.getScheme(), null, demo.getHost(), portForUri,
                 target.getPath(), target.getQuery(), target.getFragment()
             );
         } catch (Exception ex) {
