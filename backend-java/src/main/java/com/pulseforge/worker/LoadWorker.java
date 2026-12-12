@@ -14,6 +14,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.cert.X509Certificate;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -31,6 +35,7 @@ public class LoadWorker {
     private static final Logger log = LoggerFactory.getLogger(LoadWorker.class);
 
     private final HttpClient httpClient;
+    private final HttpClient tlsSkipClient;
     private final String demoServiceUrl;
     private final Duration requestTimeout;
     private final boolean allowAnyHost;
@@ -43,6 +48,7 @@ public class LoadWorker {
         @Value("${pulseforge.allow-any-host:false}") boolean allowAnyHost
     ) {
         this.httpClient = httpClient;
+        this.tlsSkipClient = buildTlsSkipClient(Duration.ofSeconds(requestTimeoutSeconds));
         this.demoServiceUrl = demoServiceUrl;
         this.requestTimeout = Duration.ofSeconds(requestTimeoutSeconds);
         this.allowAnyHost = allowAnyHost;
@@ -168,9 +174,10 @@ public class LoadWorker {
                 }
             });
         }
+        HttpClient client = request.isSkipTlsVerification() ? tlsSkipClient : httpClient;
         long nanoStart = System.nanoTime();
         try {
-            HttpResponse<Void> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.discarding());
+            HttpResponse<Void> response = client.send(builder.build(), HttpResponse.BodyHandlers.discarding());
             double latencyMs = (System.nanoTime() - nanoStart) / 1_000_000.0;
             long completedAtMs = System.currentTimeMillis() - runStartMs;
             int status = response.statusCode();
@@ -182,6 +189,23 @@ public class LoadWorker {
         } catch (Exception ex) {
             double latencyMs = (System.nanoTime() - nanoStart) / 1_000_000.0;
             return new Observation(latencyMs, 0, false, System.currentTimeMillis() - runStartMs);
+        }
+    }
+
+    private static HttpClient buildTlsSkipClient(Duration connectTimeout) {
+        try {
+            SSLContext ctx = SSLContext.getInstance("TLS");
+            ctx.init(null, new TrustManager[]{ new X509TrustManager() {
+                public void checkClientTrusted(X509Certificate[] c, String a) {}
+                public void checkServerTrusted(X509Certificate[] c, String a) {}
+                public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+            }}, null);
+            return HttpClient.newBuilder()
+                .connectTimeout(connectTimeout)
+                .sslContext(ctx)
+                .build();
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to build TLS-skip HttpClient", e);
         }
     }
 

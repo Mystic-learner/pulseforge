@@ -17,6 +17,7 @@ public class RunRequest {
     private String body = "";
     private int thinkTimeMs = 0;
     private StepPlan stepPlan;
+    private boolean skipTlsVerification = false;
 
     public RunRequest() {}
 
@@ -51,6 +52,9 @@ public class RunRequest {
 
     public StepPlan getStepPlan() { return stepPlan; }
     public void setStepPlan(StepPlan stepPlan) { this.stepPlan = stepPlan; }
+
+    public boolean isSkipTlsVerification() { return skipTlsVerification; }
+    public void setSkipTlsVerification(boolean skipTlsVerification) { this.skipTlsVerification = skipTlsVerification; }
 
     // ── SLO attachment (input-only, not persisted as request fields) ──────────
     // Either sloProfileId OR the custom slo* fields, not both.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { Plus, Play, ShieldCheck, Trash2 } from "lucide-react";
+import { Plus, Play, ShieldCheck, Trash2, Globe, FlaskConical } from "lucide-react";
 import { toast } from "sonner";
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
@@ -78,6 +78,8 @@ export default function Configure() {
   const [pattern, setPattern]   = useState<PatternKey>("BASELINE");
   const [preview, setPreview]   = useState<PreviewPoint[]>([]);
   const [busy, setBusy]         = useState(false);
+  const [urlMode, setUrlMode]   = useState<"demo" | "custom">("demo");
+  const [skipTls, setSkipTls]   = useState(false);
 
   // ── step plan state ────────────────────────────────────────────────────────
   const [stepStartUsers,     setStepStartUsers]     = useState(10);
@@ -191,6 +193,7 @@ export default function Configure() {
         pattern, thinkTimeMs: thinkMs,
         headers: headersMap,
         body: isBodyMethod(method) ? body : "",
+        skipTlsVerification: urlMode === "custom" && skipTls,
         ...sloPayload,
       } as Parameters<typeof api.createRun>[0]);
       await api.startRun(created.id);
@@ -213,6 +216,7 @@ export default function Configure() {
       headers.filter(r => r.name.trim()).forEach(r => { headersMap[r.name.trim()] = r.value; });
       const created = await api.createRun({
         name: (() => { try { return `${method} ${new URL(url).pathname} · ${stepStartUsers}→${stepMaxUsers} VUs`; } catch { return `${method} ${url} · ${stepStartUsers}→${stepMaxUsers} VUs`; } })(),
+        skipTlsVerification: urlMode === "custom" && skipTls,
         url, method,
         users: stepMaxUsers,
         durationSeconds: totalDuration,
@@ -274,33 +278,72 @@ export default function Configure() {
           </button>
         </div>
 
-        {/* ── presets ── */}
-        <section className="panel form-panel">
-          <div className="panel-head">
-            <div><p className="eyebrow">DEMO PRESETS</p><h2>Intentionally degraded endpoints</h2></div>
-          </div>
-          <label>
-            Load a demo target
-            <select onChange={e => e.target.value && setUrl(e.target.value)} defaultValue="">
-              <option value="" disabled>Select a preset…</option>
-              {DEMO_PRESETS.map(p => (
-                <option key={p.url} value={p.url}>{p.label}</option>
-              ))}
-            </select>
-          </label>
-        </section>
-
         {/* ── request ── */}
         <section className="panel form-panel">
           <div className="panel-head">
             <div><p className="eyebrow">REQUEST</p><h2>Target</h2></div>
+            {/* Demo / Custom toggle */}
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                onClick={() => { setUrlMode("demo"); setUrl(DEMO_PRESETS[0].url); setSkipTls(false); }}
+                style={{
+                  display: "flex", alignItems: "center", gap: 6, padding: "5px 12px",
+                  borderRadius: 6, border: "1px solid",
+                  borderColor: urlMode === "demo" ? "#F2B84B" : "#2a3037",
+                  background: urlMode === "demo" ? "#2a1f07" : "transparent",
+                  color: urlMode === "demo" ? "#F2B84B" : "#78818b",
+                  cursor: "pointer", fontSize: 12, fontWeight: 600,
+                }}
+              >
+                <FlaskConical size={13} /> Demo
+              </button>
+              <button
+                onClick={() => { setUrlMode("custom"); setUrl(""); setSkipTls(false); }}
+                style={{
+                  display: "flex", alignItems: "center", gap: 6, padding: "5px 12px",
+                  borderRadius: 6, border: "1px solid",
+                  borderColor: urlMode === "custom" ? "#60a5fa" : "#2a3037",
+                  background: urlMode === "custom" ? "#0c1a2e" : "transparent",
+                  color: urlMode === "custom" ? "#60a5fa" : "#78818b",
+                  cursor: "pointer", fontSize: 12, fontWeight: 600,
+                }}
+              >
+                <Globe size={13} /> Custom URL
+              </button>
+            </div>
           </div>
 
-          <label>
-            Endpoint URL
-            <Input value={url} onChange={e => setUrl(e.target.value)} placeholder="http://localhost:8081/api/checkout" />
-            {url && <small className="muted" style={{ marginTop: 4, display: "block" }}>{hostHint(url)}</small>}
-          </label>
+          {urlMode === "demo" ? (
+            <label>
+              Demo endpoint
+              <select value={url} onChange={e => setUrl(e.target.value)}>
+                {DEMO_PRESETS.map(p => (
+                  <option key={p.url} value={p.url}>{p.label}</option>
+                ))}
+              </select>
+              <small className="muted" style={{ marginTop: 4, display: "block" }}>{hostHint(url)}</small>
+            </label>
+          ) : (
+            <>
+              <label>
+                Endpoint URL
+                <Input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://api.yoursite.com/endpoint" />
+                {url && <small className="muted" style={{ marginTop: 4, display: "block" }}>{hostHint(url)}</small>}
+              </label>
+              {url.startsWith("https://") && (
+                <label style={{ flexDirection: "row", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                  <input type="checkbox" checked={skipTls} onChange={e => setSkipTls(e.target.checked)}
+                    style={{ width: 15, height: 15, accentColor: "#F2B84B" }} />
+                  <span style={{ fontSize: 13 }}>
+                    Skip TLS verification
+                    <small className="muted" style={{ display: "block", fontWeight: 400 }}>
+                      For self-signed certs on dev/staging — unsafe on production.
+                    </small>
+                  </span>
+                </label>
+              )}
+            </>
+          )}
 
           {mode === "load" && (
             <div className="form-row three">
@@ -604,7 +647,11 @@ export default function Configure() {
           <ShieldCheck size={17} />
           <div>
             <strong>Target restrictions</strong>
-            <span>Only HTTP(S) on localhost or demo-service by default. 169.254.x.x is always blocked. Redirects are not followed.</span>
+            {urlMode === "demo" ? (
+              <span>Demo mode: requests go to the bundled demo service inside Docker. 169.254.x.x is always blocked.</span>
+            ) : (
+              <span>Custom mode: any HTTP(S) URL is accepted. 169.254.x.x is always blocked. Only test sites you own or have permission to test.</span>
+            )}
           </div>
         </div>
       </div>
