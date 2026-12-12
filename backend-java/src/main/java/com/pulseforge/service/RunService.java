@@ -4,13 +4,16 @@ import com.pulseforge.model.Metrics;
 import com.pulseforge.model.Pattern;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
+import com.pulseforge.model.RunSample;
 import com.pulseforge.model.RunStatus;
 import com.pulseforge.model.Sample;
 import com.pulseforge.repository.RunRepository;
+import com.pulseforge.repository.RunSampleRepository;
 import com.pulseforge.worker.HeaderMasker;
 import com.pulseforge.worker.LoadWorker;
 import com.pulseforge.worker.RunEventBus;
 import com.pulseforge.worker.RunSampler;
+import com.pulseforge.worker.SampleWriter;
 import com.pulseforge.worker.TargetRewriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,6 +27,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,6 +43,7 @@ public class RunService {
     private static final Logger log = LoggerFactory.getLogger(RunService.class);
 
     private final RunRepository runs;
+    private final RunSampleRepository sampleRepo;
     private final LoadWorker worker;
     private final ExecutorService workerPool;
     private final RunEventBus eventBus;
@@ -53,6 +58,7 @@ public class RunService {
 
     public RunService(
         RunRepository runs,
+        RunSampleRepository sampleRepo,
         LoadWorker worker,
         ExecutorService workerPool,
         RunEventBus eventBus,
@@ -62,6 +68,7 @@ public class RunService {
         @Value("${demo.service.url:http://localhost:8081}") String demoServiceUrl
     ) {
         this.runs = runs;
+        this.sampleRepo = sampleRepo;
         this.worker = worker;
         this.workerPool = workerPool;
         this.eventBus = eventBus;
@@ -71,26 +78,22 @@ public class RunService {
         this.demoServiceUrl = demoServiceUrl;
     }
 
-    public List<Run> getAllRuns() {
-        return runs.findAllNewestFirst().stream().map(this::maskHeaders).toList();
+    // ── CRUD ─────────────────────────────────────────────────────────────────
+
+    public List<Run> getAllRuns(int limit, int offset) {
+        return runs.findAllPaged(limit, offset).stream().map(this::maskHeaders).toList();
     }
 
     public Run createRun(RunRequest request) {
         validate(request);
-        Run run = new Run(
-            "run-" + UUID.randomUUID(),
-            request,
-            RunStatus.QUEUED,
-            new Metrics(),
-            Instant.now()
-        );
+        Run run = new Run("run-" + UUID.randomUUID(), request, RunStatus.QUEUED, new Metrics(), Instant.now());
         runs.insert(run);
         return maskHeaders(run);
     }
 
     public void startRun(String id) {
         Run run = runs.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Run not found"));
-        if (run.getStatus() == RunStatus.RUNNING) return;
+        if (run.getStatus() == RunStatus.RUNNING)   return;
         if (run.getStatus() == RunStatus.COMPLETED) throw new ResponseStatusException(HttpStatus.CONFLICT, "Run already completed");
         if (run.getStatus() == RunStatus.FAILED)    throw new ResponseStatusException(HttpStatus.CONFLICT, "Run has already failed");
         if (run.getStatus() == RunStatus.CANCELLED) throw new ResponseStatusException(HttpStatus.CONFLICT, "Run was cancelled");
@@ -105,16 +108,58 @@ public class RunService {
 
     public void stopRun(String id) {
         Run run = runs.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Run not found"));
-        if (run.getStatus() != RunStatus.RUNNING) {
+        if (run.getStatus() != RunStatus.RUNNING)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Run is not currently running");
-        }
         AtomicBoolean flag = cancelFlags.get(id);
         if (flag != null) flag.set(true);
+    }
+
+    public void deleteRun(String id) {
+        Run run = runs.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Run not found"));
+        if (run.getStatus() == RunStatus.RUNNING)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot delete a running test");
+        runs.deleteById(id); // cascade deletes run_samples via FK
     }
 
     public Run getRun(String id) {
         return runs.findById(id).map(this::maskHeaders).orElse(null);
     }
+
+    // ── samples ───────────────────────────────────────────────────────────────
+
+    public Map<String, Object> getSamples(String id) {
+        Run run = runs.findById(id).orElse(null);
+        if (run == null) return null;
+        List<RunSample> samples = sampleRepo.findByRunId(id);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("samples", samples.stream().map(this::toSampleMap).toList());
+        result.put("complete", run.isSamplesComplete());
+        return result;
+    }
+
+    public String getSamplesCsv(String id) {
+        List<RunSample> samples = sampleRepo.findByRunId(id);
+        StringBuilder sb = new StringBuilder();
+        sb.append("elapsed_sec,sampled_at,active_users,requests,errors,errors_4xx,errors_5xx,errors_network,avg_ms,p50_ms,p95_ms,p99_ms,max_ms\n");
+        for (RunSample s : samples) {
+            sb.append(s.elapsedSec()).append(',')
+              .append(s.sampledAt()).append(',')
+              .append(s.activeUsers()).append(',')
+              .append(s.requests()).append(',')
+              .append(s.errors()).append(',')
+              .append(s.errors4xx()).append(',')
+              .append(s.errors5xx()).append(',')
+              .append(s.errorsNetwork()).append(',')
+              .append(csv(s.avgMs())).append(',')
+              .append(csv(s.p50Ms())).append(',')
+              .append(csv(s.p95Ms())).append(',')
+              .append(csv(s.p99Ms())).append(',')
+              .append(csv(s.maxMs())).append('\n');
+        }
+        return sb.toString();
+    }
+
+    // ── analysis ──────────────────────────────────────────────────────────────
 
     public Map<String, Object> getAnalysis(String id) {
         Run run = runs.findById(id).orElse(null);
@@ -131,13 +176,12 @@ public class RunService {
         evidence.add("error rate was " + round(metrics.getErrorRate() * 100) + "% (" + metrics.getErrorCount() + " errors / " + metrics.getRequestCount() + " requests)");
         evidence.add("throughput was " + round(metrics.getThroughput()) + " req/s over the collected window");
         String diagnosis;
-        if (metrics.getErrorRate() != null && metrics.getErrorRate() >= 0.05) {
+        if (metrics.getErrorRate() != null && metrics.getErrorRate() >= 0.05)
             diagnosis = "Observed error rate is elevated; inspect failing responses before scaling traffic.";
-        } else if (metrics.getP95Ms() != null && metrics.getP95Ms() >= 300) {
+        else if (metrics.getP95Ms() != null && metrics.getP95Ms() >= 300)
             diagnosis = "Observed p95 latency is high relative to a typical interactive API budget.";
-        } else {
+        else
             diagnosis = "Observed traffic completed with stable error rate and latency for this run.";
-        }
         analysis.put("diagnosis", diagnosis);
         analysis.put("evidence", evidence);
         return analysis;
@@ -154,14 +198,15 @@ public class RunService {
 
         eventBus.initRun(run.getId());
         RunSampler sampler = new RunSampler(pattern, users, duration);
+        SampleWriter writer = new SampleWriter(sampleRepo, run.getId());
 
-        // Tick every second, publish sample, flush to DB every 5 ticks
         int[] tick = {0};
         ScheduledFuture<?> ticker = samplerPool.scheduleAtFixedRate(() -> {
             try {
                 Sample s = sampler.tick();
                 if (s != null) {
                     eventBus.publishSample(run.getId(), s);
+                    writer.accept(toRunSample(run.getId(), s));
                 }
                 tick[0]++;
                 if (tick[0] % 5 == 0) {
@@ -176,29 +221,34 @@ public class RunService {
         try {
             worker.execute(run, sampler::accept, cancelFlag);
 
-            // Stop ticker and flush remaining observations
             ticker.cancel(false);
-            samplerPool.schedule(() -> {}, 0, TimeUnit.MILLISECONDS); // flush
             Sample last = sampler.flush();
-            if (last != null) eventBus.publishSample(run.getId(), last);
+            if (last != null) {
+                eventBus.publishSample(run.getId(), last);
+                writer.accept(toRunSample(run.getId(), last));
+            }
+            // Final flush rule: COMPLETED only after samples are written
+            writer.flush();
 
             RunStatus finalStatus = cancelFlag.get() ? RunStatus.CANCELLED : RunStatus.COMPLETED;
-            String failureReason  = cancelFlag.get() ? "Cancelled by user" : null;
             run.setStatus(finalStatus);
             run.setFinishedAt(Instant.now());
-            if (failureReason != null) run.setFailureReason(failureReason);
+            if (cancelFlag.get()) run.setFailureReason("Cancelled by user");
+            run.setSamplesComplete(!writer.hadFailure());
             run.setMetrics(sampler.getCumulativeMetrics());
             runs.update(run);
 
-            eventBus.publishStatus(run.getId(), finalStatus, failureReason);
+            eventBus.publishStatus(run.getId(), finalStatus, run.getFailureReason());
             eventBus.publishDone(run.getId(), run);
 
         } catch (Exception ex) {
             ticker.cancel(false);
+            writer.flush(); // best-effort: save whatever we have
             log.warn("Run {} failed: {}", run.getId(), ex.getMessage());
             run.setStatus(RunStatus.FAILED);
             run.setFinishedAt(Instant.now());
             run.setFailureReason(ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
+            run.setSamplesComplete(!writer.hadFailure());
             run.setMetrics(sampler.getCumulativeMetrics());
             runs.update(run);
 
@@ -209,7 +259,34 @@ public class RunService {
         }
     }
 
-    // ── validation ───────────────────────────────────────────────────────────
+    // ── helpers ───────────────────────────────────────────────────────────────
+
+    private RunSample toRunSample(String runId, Sample s) {
+        return new RunSample(
+            runId, s.second(), Instant.now(),
+            s.activeUsers(), s.requests(), s.errors(),
+            s.errors4xx(), s.errors5xx(), s.errorsNetwork(),
+            s.avg(), s.p50(), s.p95(), s.p99(), s.max()
+        );
+    }
+
+    public Map<String, Object> toSampleMap(RunSample s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("second",        s.elapsedSec());
+        m.put("activeUsers",   s.activeUsers());
+        m.put("requests",      s.requests());
+        m.put("errors",        s.errors());
+        m.put("errors4xx",     s.errors4xx());
+        m.put("errors5xx",     s.errors5xx());
+        m.put("errorsNetwork", s.errorsNetwork());
+        m.put("throughput",    (double) s.requests());
+        m.put("p50",           s.p50Ms());
+        m.put("p95",           s.p95Ms());
+        m.put("p99",           s.p99Ms());
+        m.put("avg",           s.avgMs());
+        m.put("max",           s.maxMs());
+        return m;
+    }
 
     void validate(RunRequest request) {
         TargetRewriter.requireHttp(request.getUrl(), allowAnyHost);
@@ -223,8 +300,7 @@ public class RunService {
         if (!List.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD").contains(method))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported HTTP method: " + method);
         request.setMethod(method);
-        if (request.getName() == null || request.getName().isBlank())
-            request.setName(method + " " + request.getUrl());
+        if (request.getName() == null || request.getName().isBlank()) request.setName(method + " " + request.getUrl());
         Pattern pattern = Pattern.fromValue(request.getPattern());
         request.setPattern(pattern.name());
         if ((pattern == Pattern.RAMP_UP || pattern == Pattern.SPIKE) && request.getUsers() < 2)
@@ -246,6 +322,11 @@ public class RunService {
 
     private static String round(Double value) {
         if (value == null) return "n/a";
-        return String.format(java.util.Locale.ROOT, "%.2f", value);
+        return String.format(Locale.ROOT, "%.2f", value);
+    }
+
+    private static String csv(Double value) {
+        if (value == null) return "";
+        return String.format(Locale.ROOT, "%.3f", value);
     }
 }

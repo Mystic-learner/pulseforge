@@ -46,6 +46,10 @@ public class RunEventBus {
         listeners.put(runId, new CopyOnWriteArrayList<>());
     }
 
+    public boolean hasBuffer(String runId) {
+        return buffers.containsKey(runId);
+    }
+
     public void cleanupRun(String runId) {
         // Keep the buffer for late-joining browsers for 10 minutes, then drop it.
         keepalive.schedule(() -> {

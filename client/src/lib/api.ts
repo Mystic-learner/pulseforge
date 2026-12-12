@@ -1,4 +1,4 @@
-import type { Run, Analysis, PreviewPoint } from "@/types";
+import type { Run, Analysis, PreviewPoint, Sample } from "@/types";
 
 const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
 
@@ -13,6 +13,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {}
     throw new ApiError(message, res.status);
   }
+  if (res.status === 204) return undefined as unknown as T;
   return res.json();
 }
 
@@ -27,22 +28,16 @@ export const api = {
   health(): Promise<{ status: string }> {
     return request("/health");
   },
-  getRuns(): Promise<Run[]> {
-    return request("/runs");
+  getRuns(limit = 50, offset = 0): Promise<Run[]> {
+    return request(`/runs?limit=${limit}&offset=${offset}`);
   },
   getRun(id: string): Promise<Run> {
     return request(`/runs/${id}`);
   },
   createRun(payload: {
-    name: string;
-    url: string;
-    method: string;
-    users: number;
-    durationSeconds: number;
-    pattern: string;
-    thinkTimeMs: number;
-    headers: Record<string, string>;
-    body: string;
+    name: string; url: string; method: string; users: number;
+    durationSeconds: number; pattern: string; thinkTimeMs: number;
+    headers: Record<string, string>; body: string;
   }): Promise<Run> {
     return request("/runs", {
       method: "POST",
@@ -56,14 +51,23 @@ export const api = {
   stopRun(id: string): Promise<{ status: string }> {
     return request(`/runs/${id}/stop`, { method: "POST" });
   },
+  deleteRun(id: string): Promise<void> {
+    return request(`/runs/${id}`, { method: "DELETE" });
+  },
   getAnalysis(id: string): Promise<Analysis> {
     return request(`/runs/${id}/analysis`);
   },
-  getPatternPreview(pattern: string, users: number, duration: number): Promise<PreviewPoint[]> {
-    return request(`/patterns/preview?pattern=${encodeURIComponent(pattern)}&users=${users}&duration=${duration}`);
+  getSamples(id: string): Promise<{ samples: Sample[]; complete: boolean }> {
+    return request(`/runs/${id}/samples`);
+  },
+  samplesUrl(id: string): string {
+    return `${BASE}/runs/${id}/samples.csv`;
   },
   eventsUrl(id: string): string {
     return `${BASE}/runs/${id}/events`;
+  },
+  getPatternPreview(pattern: string, users: number, duration: number): Promise<PreviewPoint[]> {
+    return request(`/patterns/preview?pattern=${encodeURIComponent(pattern)}&users=${users}&duration=${duration}`);
   },
 };
 

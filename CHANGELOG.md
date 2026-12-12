@@ -2,6 +2,76 @@
 
 ---
 
+## Feature 4 — Saved samples (flight recorder)
+
+### Database
+
+**V4 migration** (`V4__run_samples.sql`):
+- `run_samples` table: `(run_id, elapsed_sec)` primary key prevents duplicates; `ON DELETE CASCADE` removes samples with the run; works on both H2 and PostgreSQL
+- Columns: `active_users`, `requests`, `errors`, `errors_4xx`, `errors_5xx`, `errors_network` (error breakdown for feature 7), `avg_ms/p50_ms/p95_ms/p99_ms/max_ms` (nullable — never fake zero)
+- `samples_complete BOOLEAN NOT NULL DEFAULT false` added to `runs`; becomes `true` only after a successful `SampleWriter.flush()`, never before
+
+**`docker-compose.yml`** — switched from `timescale/timescaledb:2.17.2-pg16` to `postgres:16` (nothing in the codebase uses TimescaleDB features; README claim removed)
+
+---
+
+### Backend
+
+**`RunSample`** — new record matching `run_samples` columns
+
+**`RunSampleRepository`** — JDBC repository: `insertBatch` (batch insert with `ON CONFLICT DO NOTHING`), `findByRunId`, `deleteByRunId`
+
+**`SampleWriter`** — per-run async batch writer:
+- `LinkedBlockingQueue<RunSample>` (capacity 1200) — absorbs DB slowness without blocking the test
+- Dedicated virtual thread drains and batch-inserts every 2 seconds
+- Queue overflow → `hadFailure()` → `samplesComplete=false`
+- `flush()` stops the loop, waits for thread to drain, does a final drain
+
+**`Sample`** — added `errors4xx`, `errors5xx`, `errorsNetwork`, `max` fields
+
+**`RunSampler`** — `tick()` now computes error breakdown and max latency per second
+
+**`RunEventBus`** — added `hasBuffer(runId)` for DB-replay fallback
+
+**`Run`** — added `samplesComplete` field
+
+**`RunRepository`** — `update()` and `insert()` include `samples_complete`; added `findAllPaged(limit, offset)`, `deleteById()` (cascade deletes samples)
+
+**`RunService`** — integrated `SampleWriter`:
+- `execute()`: creates `SampleWriter` per run; calls `writer.flush()` before `setStatus(COMPLETED)` — the final flush rule
+- `samplesComplete` = `!writer.hadFailure()`; set for COMPLETED, FAILED, and CANCELLED paths
+- Added `deleteRun(id)` (409 if RUNNING), `getSamples(id)` (returns `{samples, complete}`), `getSamplesCsv(id)`
+- `getAllRuns` now accepts `limit`/`offset`
+- `toSampleMap(RunSample)` converts DB rows to the same JSON shape as SSE `sample` events
+
+**`RunController`** — new endpoints:
+- `GET /api/runs?limit=&offset=` (default 50, max 200)
+- `GET /api/runs/{id}/samples` → `{samples, complete}`
+- `GET /api/runs/{id}/samples.csv` → download
+- `DELETE /api/runs/{id}` → 204 (cascade); 409 if RUNNING
+- `GET /api/runs/{id}/events` — if run is finished and no memory buffer, `replayFromDb()` replays all saved samples from DB as SSE events, then sends `done`
+
+---
+
+### Frontend
+
+**`types.ts`** — `Run` gets `samplesComplete`; `Sample` gets `errors4xx/5xx/network`, `max`, nullable `cumulative`
+
+**`lib/api.ts`** — `getRuns(limit, offset)`, `getSamples(id)`, `deleteRun(id)`, `samplesUrl(id)` (CSV download link)
+
+**`RunDetail`** — LIVE/RECORDED modes:
+- RUNNING: SSE stream (existing)
+- Finished: loads from `GET /runs/{id}/samples`; badge shows "RECORDED"
+- `samplesComplete=false` shows "Chart data incomplete" warning
+- Stat cards: cumulative from last live sample when RUNNING; `run.metrics` when finished
+- Download CSV button when finished
+
+**`Overview`** — real per-second line chart from `GET /runs/{latest_id}/samples` instead of a single dot
+
+**`Runs`** — clickable rows navigate to `/runs/:id`; delete button with `window.confirm`; CSV download link; "incomplete data" note when `samplesComplete=false`
+
+---
+
 ## Feature 3 — Live SSE streaming
 
 ### Backend

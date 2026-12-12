@@ -1,8 +1,12 @@
 package com.pulseforge.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulseforge.model.Pattern;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
+import com.pulseforge.model.RunSample;
+import com.pulseforge.model.RunStatus;
+import com.pulseforge.repository.RunSampleRepository;
 import com.pulseforge.service.RunService;
 import com.pulseforge.worker.PatternScheduler;
 import com.pulseforge.worker.RunEventBus;
@@ -22,10 +26,15 @@ import java.util.Map;
 public class RunController {
     private final RunService runService;
     private final RunEventBus eventBus;
+    private final RunSampleRepository sampleRepo;
+    private final ObjectMapper mapper;
 
-    public RunController(RunService runService, RunEventBus eventBus) {
+    public RunController(RunService runService, RunEventBus eventBus,
+                         RunSampleRepository sampleRepo, ObjectMapper mapper) {
         this.runService = runService;
-        this.eventBus = eventBus;
+        this.eventBus   = eventBus;
+        this.sampleRepo = sampleRepo;
+        this.mapper     = mapper;
     }
 
     @GetMapping("/health")
@@ -33,10 +42,17 @@ public class RunController {
         return Map.of("status", "ok");
     }
 
+    // ── runs list (paged) ─────────────────────────────────────────────────────
+
     @GetMapping("/runs")
-    public List<Run> getRuns() {
-        return runService.getAllRuns();
+    public List<Run> getRuns(
+        @RequestParam(defaultValue = "50") int limit,
+        @RequestParam(defaultValue = "0")  int offset
+    ) {
+        return runService.getAllRuns(Math.min(limit, 200), Math.max(offset, 0));
     }
+
+    // ── run lifecycle ─────────────────────────────────────────────────────────
 
     @PostMapping("/runs")
     public Run createRun(@RequestBody RunRequest request) {
@@ -59,6 +75,12 @@ public class RunController {
         return ResponseEntity.ok(Map.of("status", "stopping"));
     }
 
+    @DeleteMapping("/runs/{id}")
+    public ResponseEntity<Void> deleteRun(@PathVariable String id) {
+        runService.deleteRun(id);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/runs/{id}")
     public ResponseEntity<Run> getRun(@PathVariable String id) {
         Run run = runService.getRun(id);
@@ -73,6 +95,26 @@ public class RunController {
         return ResponseEntity.ok(analysis);
     }
 
+    // ── samples ───────────────────────────────────────────────────────────────
+
+    @GetMapping("/runs/{id}/samples")
+    public ResponseEntity<Map<String, Object>> getSamples(@PathVariable String id) {
+        Map<String, Object> result = runService.getSamples(id);
+        if (result == null) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok(result);
+    }
+
+    @GetMapping(value = "/runs/{id}/samples.csv", produces = "text/csv")
+    public ResponseEntity<String> getSamplesCsv(@PathVariable String id,
+                                                HttpServletResponse response) {
+        Run run = runService.getRun(id);
+        if (run == null) return ResponseEntity.notFound().build();
+        response.setHeader("Content-Disposition", "attachment; filename=\"run-" + id + ".csv\"");
+        return ResponseEntity.ok(runService.getSamplesCsv(id));
+    }
+
+    // ── SSE stream ────────────────────────────────────────────────────────────
+
     @GetMapping(value = "/runs/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamEvents(
         @PathVariable String id,
@@ -82,15 +124,23 @@ public class RunController {
         Run run = runService.getRun(id);
         if (run == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Run not found");
 
-        response.setHeader("Cache-Control",      "no-cache");
-        response.setHeader("X-Accel-Buffering",  "no");
+        response.setHeader("Cache-Control",     "no-cache");
+        response.setHeader("X-Accel-Buffering", "no");
 
         int fromId = -1;
         if (lastEventId != null && !lastEventId.isBlank()) {
             try { fromId = Integer.parseInt(lastEventId.trim()); } catch (NumberFormatException ignored) {}
         }
+
+        // Finished run with no memory buffer → replay from DB
+        if (isTerminal(run.getStatus()) && !eventBus.hasBuffer(id)) {
+            return replayFromDb(id, run);
+        }
+
         return eventBus.subscribe(id, run.getStatus(), fromId);
     }
+
+    // ── patterns preview ──────────────────────────────────────────────────────
 
     @GetMapping("/patterns/preview")
     public ResponseEntity<List<Map<String, Object>>> patternPreview(
@@ -102,5 +152,33 @@ public class RunController {
             return ResponseEntity.badRequest().build();
         Pattern p = Pattern.fromValue(pattern);
         return ResponseEntity.ok(PatternScheduler.preview(p, users, duration));
+    }
+
+    // ── internals ─────────────────────────────────────────────────────────────
+
+    private SseEmitter replayFromDb(String runId, Run run) {
+        SseEmitter emitter = new SseEmitter(0L);
+        List<RunSample> samples = sampleRepo.findByRunId(runId);
+        int eventId = 0;
+        for (RunSample s : samples) {
+            try {
+                emitter.send(SseEmitter.event()
+                    .id(String.valueOf(eventId++))
+                    .name("sample")
+                    .data(mapper.writeValueAsString(runService.toSampleMap(s))));
+            } catch (Exception e) { break; }
+        }
+        try {
+            emitter.send(SseEmitter.event().id(String.valueOf(eventId++)).name("status")
+                .data("{\"status\":\"" + run.getStatus().name() + "\"}"));
+            emitter.send(SseEmitter.event().id(String.valueOf(eventId)).name("done")
+                .data("{\"status\":\"" + run.getStatus().name() + "\"}"));
+        } catch (Exception ignored) {}
+        emitter.complete();
+        return emitter;
+    }
+
+    private static boolean isTerminal(RunStatus status) {
+        return status == RunStatus.COMPLETED || status == RunStatus.FAILED || status == RunStatus.CANCELLED;
     }
 }

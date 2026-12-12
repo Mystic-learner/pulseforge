@@ -27,6 +27,7 @@ export type Run = {
   status: RunStatus;
   metrics: Metrics;
   resolvedUrl: string | null;
+  samplesComplete: boolean;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -48,12 +49,16 @@ export type Sample = {
   activeUsers: number;
   requests: number;
   errors: number;
+  errors4xx: number;
+  errors5xx: number;
+  errorsNetwork: number;
   throughput: number;
   p50: number | null;
   p95: number | null;
   p99: number | null;
   avg: number | null;
-  cumulative: SampleCumulative;
+  max: number | null;
+  cumulative: SampleCumulative | null;
 };
 
 export type Analysis = {
@@ -67,13 +72,7 @@ export type PreviewPoint = {
 };
 
 export const EMPTY_METRICS: Metrics = {
-  requestCount: 0,
-  successCount: 0,
-  errorCount: 0,
-  avgLatencyMs: null,
-  p50Ms: null,
-  p95Ms: null,
-  p99Ms: null,
-  throughput: null,
-  errorRate: null,
+  requestCount: 0, successCount: 0, errorCount: 0,
+  avgLatencyMs: null, p50Ms: null, p95Ms: null, p99Ms: null,
+  throughput: null, errorRate: null,
 };

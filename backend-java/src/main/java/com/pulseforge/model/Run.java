@@ -12,6 +12,7 @@ public class Run {
     private Instant finishedAt;
     private String failureReason;
     private String resolvedUrl;
+    private boolean samplesComplete = false;
 
     public Run() {}
 
@@ -49,5 +50,8 @@ public class Run {
 
     public String getResolvedUrl() { return resolvedUrl; }
     public void setResolvedUrl(String resolvedUrl) { this.resolvedUrl = resolvedUrl; }
+
+    public boolean isSamplesComplete() { return samplesComplete; }
+    public void setSamplesComplete(boolean samplesComplete) { this.samplesComplete = samplesComplete; }
 }
 

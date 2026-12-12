@@ -47,10 +47,11 @@ public class RunRepository {
         run.setStatus(RunStatus.valueOf(rs.getString("status")));
         run.setMetrics(metrics);
         run.setResolvedUrl(rs.getString("resolved_url"));
-        Timestamp created = rs.getTimestamp("created_at");
-        run.setCreatedAt(created == null ? null : created.toInstant());
-        Timestamp started = rs.getTimestamp("started_at");
-        run.setStartedAt(started == null ? null : started.toInstant());
+        run.setSamplesComplete(rs.getBoolean("samples_complete"));
+        Timestamp created  = rs.getTimestamp("created_at");
+        run.setCreatedAt(created  == null ? null : created.toInstant());
+        Timestamp started  = rs.getTimestamp("started_at");
+        run.setStartedAt(started  == null ? null : started.toInstant());
         Timestamp finished = rs.getTimestamp("finished_at");
         run.setFinishedAt(finished == null ? null : finished.toInstant());
         run.setFailureReason(rs.getString("failure_reason"));
@@ -69,32 +70,18 @@ public class RunRepository {
             """
             INSERT INTO runs (
               id, name, url, method, users, duration_seconds, pattern, headers_json, body,
-              think_time_ms, status, created_at,
+              think_time_ms, status, samples_complete, created_at,
               request_count, success_count, error_count,
               avg_latency_ms, p50_ms, p95_ms, p99_ms, throughput, error_rate
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
-            run.getId(),
-            request.getName(),
-            request.getUrl(),
-            request.getMethod(),
-            request.getUsers(),
-            request.getDurationSeconds(),
-            request.getPattern(),
-            writeHeaders(request.getHeaders()),
-            request.getBody(),
-            request.getThinkTimeMs(),
-            run.getStatus().name(),
-            Timestamp.from(run.getCreatedAt()),
-            metrics.getRequestCount(),
-            metrics.getSuccessCount(),
-            metrics.getErrorCount(),
-            metrics.getAvgLatencyMs(),
-            metrics.getP50Ms(),
-            metrics.getP95Ms(),
-            metrics.getP99Ms(),
-            metrics.getThroughput(),
-            metrics.getErrorRate()
+            run.getId(), request.getName(), request.getUrl(), request.getMethod(),
+            request.getUsers(), request.getDurationSeconds(), request.getPattern(),
+            writeHeaders(request.getHeaders()), request.getBody(), request.getThinkTimeMs(),
+            run.getStatus().name(), false, Timestamp.from(run.getCreatedAt()),
+            metrics.getRequestCount(), metrics.getSuccessCount(), metrics.getErrorCount(),
+            metrics.getAvgLatencyMs(), metrics.getP50Ms(), metrics.getP95Ms(),
+            metrics.getP99Ms(), metrics.getThroughput(), metrics.getErrorRate()
         );
     }
 
@@ -104,6 +91,7 @@ public class RunRepository {
             """
             UPDATE runs SET
               status=?, started_at=?, finished_at=?, failure_reason=?, resolved_url=?,
+              samples_complete=?,
               request_count=?, success_count=?, error_count=?,
               avg_latency_ms=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput=?, error_rate=?
             WHERE id=?
@@ -111,17 +99,11 @@ public class RunRepository {
             run.getStatus().name(),
             run.getStartedAt()  == null ? null : Timestamp.from(run.getStartedAt()),
             run.getFinishedAt() == null ? null : Timestamp.from(run.getFinishedAt()),
-            run.getFailureReason(),
-            run.getResolvedUrl(),
-            metrics.getRequestCount(),
-            metrics.getSuccessCount(),
-            metrics.getErrorCount(),
-            metrics.getAvgLatencyMs(),
-            metrics.getP50Ms(),
-            metrics.getP95Ms(),
-            metrics.getP99Ms(),
-            metrics.getThroughput(),
-            metrics.getErrorRate(),
+            run.getFailureReason(), run.getResolvedUrl(),
+            run.isSamplesComplete(),
+            metrics.getRequestCount(), metrics.getSuccessCount(), metrics.getErrorCount(),
+            metrics.getAvgLatencyMs(), metrics.getP50Ms(), metrics.getP95Ms(),
+            metrics.getP99Ms(), metrics.getThroughput(), metrics.getErrorRate(),
             run.getId()
         );
     }
@@ -130,9 +112,9 @@ public class RunRepository {
         return jdbc.update(
             "UPDATE runs SET status=?, failure_reason=?, finished_at=? WHERE status=?",
             RunStatus.FAILED.name(), reason,
-            Timestamp.from(java.time.Instant.now()),
-            RunStatus.RUNNING.name()
+            Timestamp.from(java.time.Instant.now()), RunStatus.RUNNING.name()
         );
+        // samples_complete stays false (the default) — correct for interrupted runs
     }
 
     public Optional<Run> findById(String id) {
@@ -144,21 +126,24 @@ public class RunRepository {
         return jdbc.query("SELECT * FROM runs ORDER BY created_at DESC", mapper);
     }
 
+    public List<Run> findAllPaged(int limit, int offset) {
+        return jdbc.query("SELECT * FROM runs ORDER BY created_at DESC LIMIT ? OFFSET ?", mapper, limit, offset);
+    }
+
+    public void deleteById(String id) {
+        jdbc.update("DELETE FROM runs WHERE id = ?", id);
+        // run_samples rows are removed by ON DELETE CASCADE
+    }
+
     private String writeHeaders(Map<String, String> headers) {
-        try {
-            return objectMapper.writeValueAsString(headers == null ? Map.of() : headers);
-        } catch (Exception ex) {
-            return "{}";
-        }
+        try { return objectMapper.writeValueAsString(headers == null ? Map.of() : headers); }
+        catch (Exception ex) { return "{}"; }
     }
 
     private Map<String, String> readHeaders(String json) {
         if (json == null || json.isBlank()) return new LinkedHashMap<>();
-        try {
-            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, String>>() {});
-        } catch (Exception ex) {
-            return new LinkedHashMap<>();
-        }
+        try { return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, String>>() {}); }
+        catch (Exception ex) { return new LinkedHashMap<>(); }
     }
 
     private static Double getNullableDouble(java.sql.ResultSet rs, String column) throws java.sql.SQLException {

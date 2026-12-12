@@ -12,11 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
-/**
- * Accumulates observations from worker virtual threads and produces one Sample per second.
- * Uses HdrHistogram for cumulative percentiles — fixed memory regardless of request count.
- * Per-second percentiles are computed exactly from that second's (small) observation list.
- */
 public class RunSampler {
     private static final long MAX_LATENCY_MS = 60_000L;
 
@@ -32,52 +27,41 @@ public class RunSampler {
         this.vuCountBySecond = PatternScheduler.preview(pattern, users, durationSeconds);
     }
 
-    /** Called from worker virtual threads — lock-free. */
     public void accept(Observation obs) {
         incoming.offer(obs);
     }
 
-    /**
-     * Called once per second by the scheduled ticker.
-     * Drains all pending observations, builds a Sample, advances the second counter.
-     * Returns null if no requests completed in this second (gap in chart, not a fake zero).
-     */
     public Sample tick() {
         List<Observation> window = drain();
         int s = second++;
         int active = s < vuCountBySecond.size()
-            ? (int) vuCountBySecond.get(s).get("activeUsers")
-            : 0;
+            ? (int) vuCountBySecond.get(s).get("activeUsers") : 0;
 
         int req = window.size();
-        int err = (int) window.stream().filter(o -> !o.success()).count();
+        if (req == 0) return null; // gap — no fake zero
 
-        if (req == 0) {
-            return null; // gap — no fake zero
-        }
+        int err     = (int) window.stream().filter(o -> !o.success()).count();
+        int err4xx  = (int) window.stream().filter(o -> o.statusCode() >= 400 && o.statusCode() < 500).count();
+        int err5xx  = (int) window.stream().filter(o -> o.statusCode() >= 500).count();
+        int errNet  = (int) window.stream().filter(o -> o.statusCode() == 0).count();
 
-        // Per-second exact percentiles (small list, no need for histogram)
         List<Double> latencies = window.stream()
-            .map(Observation::latencyMs)
-            .sorted(Comparator.naturalOrder())
-            .toList();
+            .map(Observation::latencyMs).sorted(Comparator.naturalOrder()).toList();
         Double p50 = MetricAggregator.percentile(latencies, 0.50);
         Double p95 = MetricAggregator.percentile(latencies, 0.95);
         Double p99 = MetricAggregator.percentile(latencies, 0.99);
         double avg = latencies.stream().mapToDouble(Double::doubleValue).average().orElse(0);
+        double max = latencies.get(latencies.size() - 1);
 
-        // Accumulate into HdrHistogram for cumulative stats
         for (Observation o : window) {
             histogram.recordValue(Math.min(MAX_LATENCY_MS, Math.max(1L, Math.round(o.latencyMs()))));
         }
         totalRequests += req;
         totalErrors   += err;
 
-        Sample.Cumulative cumulative = buildCumulative();
-        return new Sample(s, active, req, err, req, p50, p95, p99, avg, cumulative);
+        return new Sample(s, active, req, err, err4xx, err5xx, errNet, req, p50, p95, p99, avg, max, buildCumulative());
     }
 
-    /** Drains remaining observations after the worker finishes. */
     public Sample flush() {
         return tick();
     }
@@ -103,9 +87,7 @@ public class RunSampler {
     private List<Observation> drain() {
         List<Observation> window = new ArrayList<>();
         Observation obs;
-        while ((obs = incoming.poll()) != null) {
-            window.add(obs);
-        }
+        while ((obs = incoming.poll()) != null) window.add(obs);
         return window;
     }
 
