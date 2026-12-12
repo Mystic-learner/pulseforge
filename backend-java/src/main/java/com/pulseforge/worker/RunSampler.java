@@ -14,11 +14,12 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.IntSupplier;
 
 public class RunSampler {
-    private static final long MAX_LATENCY_MS = 60_000L;
+    // Record in microseconds so cumulative percentiles are fractional-ms, not rounded whole-ms.
+    private static final long MAX_LATENCY_US = 60_000_000L; // 60 s in µs
 
     private final List<Map<String, Object>> vuCountBySecond;
     private final IntSupplier activeUsersSupplier; // non-null only in stepped mode
-    private final Histogram histogram = new Histogram(MAX_LATENCY_MS, 3);
+    private final Histogram histogram = new Histogram(MAX_LATENCY_US, 3);
     private final ConcurrentLinkedQueue<Observation> incoming = new ConcurrentLinkedQueue<>();
     // Wall-clock start for accurate throughput — not tick count, which includes extra flush ticks.
     private final long startMs = System.currentTimeMillis();
@@ -77,7 +78,7 @@ public class RunSampler {
         double max = latencies.get(latencies.size() - 1);
 
         for (Observation o : window) {
-            histogram.recordValue(Math.min(MAX_LATENCY_MS, Math.max(1L, Math.round(o.latencyMs()))));
+            histogram.recordValue(Math.min(MAX_LATENCY_US, Math.max(1L, Math.round(o.latencyMs() * 1000))));
         }
         totalRequests += req;
         totalErrors   += err;
@@ -95,10 +96,10 @@ public class RunSampler {
         m.setSuccessCount((int) Math.min(totalRequests - totalErrors, Integer.MAX_VALUE));
         m.setErrorCount((int) Math.min(totalErrors, Integer.MAX_VALUE));
         if (histogram.getTotalCount() > 0) {
-            m.setP50Ms((double) histogram.getValueAtPercentile(50.0));
-            m.setP95Ms((double) histogram.getValueAtPercentile(95.0));
-            m.setP99Ms((double) histogram.getValueAtPercentile(99.0));
-            m.setAvgLatencyMs(histogram.getMean());
+            m.setP50Ms(histogram.getValueAtPercentile(50.0) / 1000.0);
+            m.setP95Ms(histogram.getValueAtPercentile(95.0) / 1000.0);
+            m.setP99Ms(histogram.getValueAtPercentile(99.0) / 1000.0);
+            m.setAvgLatencyMs(histogram.getMean() / 1000.0);
         }
         if (totalRequests > 0) {
             // Divide by real elapsed seconds, not the tick counter (which includes an extra flush tick).
@@ -117,10 +118,10 @@ public class RunSampler {
     }
 
     private Sample.Cumulative buildCumulative() {
-        Double cp50 = histogram.getTotalCount() > 0 ? (double) histogram.getValueAtPercentile(50.0) : null;
-        Double cp95 = histogram.getTotalCount() > 0 ? (double) histogram.getValueAtPercentile(95.0) : null;
-        Double cp99 = histogram.getTotalCount() > 0 ? (double) histogram.getValueAtPercentile(99.0) : null;
-        Double cavg = histogram.getTotalCount() > 0 ? histogram.getMean() : null;
+        Double cp50 = histogram.getTotalCount() > 0 ? histogram.getValueAtPercentile(50.0) / 1000.0 : null;
+        Double cp95 = histogram.getTotalCount() > 0 ? histogram.getValueAtPercentile(95.0) / 1000.0 : null;
+        Double cp99 = histogram.getTotalCount() > 0 ? histogram.getValueAtPercentile(99.0) / 1000.0 : null;
+        Double cavg = histogram.getTotalCount() > 0 ? histogram.getMean() / 1000.0 : null;
         double errorRate = totalRequests > 0 ? (double) totalErrors / totalRequests : 0;
         return new Sample.Cumulative(totalRequests, totalErrors, errorRate, cp50, cp95, cp99, cavg);
     }

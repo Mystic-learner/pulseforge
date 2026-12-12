@@ -51,4 +51,36 @@ public class RunRequest {
 
     public StepPlan getStepPlan() { return stepPlan; }
     public void setStepPlan(StepPlan stepPlan) { this.stepPlan = stepPlan; }
+
+    // ── SLO attachment (input-only, not persisted as request fields) ──────────
+    // Either sloProfileId OR the custom slo* fields, not both.
+    private String sloProfileId;
+    private Double sloP95Ms;
+    private Double sloP99Ms;
+    private Double sloMaxErrorRate;
+    private Double sloMinThroughput;
+    private Integer sloMinRequests;
+
+    public String getSloProfileId() { return sloProfileId; }
+    public void setSloProfileId(String sloProfileId) { this.sloProfileId = sloProfileId; }
+
+    public Double getSloP95Ms() { return sloP95Ms; }
+    public void setSloP95Ms(Double sloP95Ms) { this.sloP95Ms = sloP95Ms; }
+
+    public Double getSloP99Ms() { return sloP99Ms; }
+    public void setSloP99Ms(Double sloP99Ms) { this.sloP99Ms = sloP99Ms; }
+
+    public Double getSloMaxErrorRate() { return sloMaxErrorRate; }
+    public void setSloMaxErrorRate(Double sloMaxErrorRate) { this.sloMaxErrorRate = sloMaxErrorRate; }
+
+    public Double getSloMinThroughput() { return sloMinThroughput; }
+    public void setSloMinThroughput(Double sloMinThroughput) { this.sloMinThroughput = sloMinThroughput; }
+
+    public Integer getSloMinRequests() { return sloMinRequests; }
+    public void setSloMinRequests(Integer sloMinRequests) { this.sloMinRequests = sloMinRequests; }
+
+    public boolean hasSloFields() {
+        return sloProfileId != null || sloP95Ms != null || sloP99Ms != null
+            || sloMaxErrorRate != null || sloMinThroughput != null || sloMinRequests != null;
+    }
 }

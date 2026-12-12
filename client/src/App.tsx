@@ -4,6 +4,7 @@ import Overview from "@/pages/Overview";
 import Configure from "@/pages/Configure";
 import Runs from "@/pages/Runs";
 import RunDetail from "@/pages/RunDetail";
+import Slos from "@/pages/Slos";
 import Compare from "@/pages/Compare";
 import Report from "@/pages/Report";
 import NotFound from "@/pages/NotFound";
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="/configure" component={Configure} />
         <Route path="/runs" component={Runs} />
         <Route path="/runs/:id" component={RunDetail} />
+        <Route path="/slos" component={Slos} />
         <Route path="/compare" component={Compare} />
         <Route path="/report" component={Report} />
         <Route component={NotFound} />

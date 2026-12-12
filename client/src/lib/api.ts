@@ -1,4 +1,4 @@
-import type { Run, Analysis, PreviewPoint, Sample, StepPlan, RunStepResult } from "@/types";
+import type { Run, Analysis, PreviewPoint, Sample, StepPlan, RunStepResult, SloProfile, SloRules, VerdictResponse } from "@/types";
 
 const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
 
@@ -39,6 +39,9 @@ export const api = {
     durationSeconds: number; pattern: string; thinkTimeMs: number;
     headers: Record<string, string>; body: string;
     stepPlan?: StepPlan;
+    sloProfileId?: string;
+    sloP95Ms?: number; sloP99Ms?: number; sloMaxErrorRate?: number;
+    sloMinThroughput?: number; sloMinRequests?: number;
   }): Promise<Run> {
     return request("/runs", {
       method: "POST",
@@ -72,6 +75,38 @@ export const api = {
   },
   getPatternPreview(pattern: string, users: number, duration: number): Promise<PreviewPoint[]> {
     return request(`/patterns/preview?pattern=${encodeURIComponent(pattern)}&users=${users}&duration=${duration}`);
+  },
+  // SLO profiles
+  getSloProfiles(): Promise<SloProfile[]> {
+    return request("/slo-profiles");
+  },
+  createSloProfile(data: {
+    name: string; p95Ms?: number; p99Ms?: number; maxErrorRate?: number;
+    minThroughput?: number; minRequests?: number; isDefault?: boolean;
+  }): Promise<SloProfile> {
+    return request("/slo-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  },
+  updateSloProfile(id: string, data: {
+    name: string; p95Ms?: number; p99Ms?: number; maxErrorRate?: number;
+    minThroughput?: number; minRequests?: number;
+  }): Promise<SloProfile> {
+    return request(`/slo-profiles/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  },
+  deleteSloProfile(id: string): Promise<void> {
+    return request(`/slo-profiles/${id}`, { method: "DELETE" });
+  },
+  setSloProfileDefault(id: string): Promise<void> {
+    return request(`/slo-profiles/${id}/default`, { method: "POST" });
+  },
+  previewSloProfile(id: string): Promise<{ runId: string; name: string; verdict: string | null; reason: string | null }[]> {
+    return request(`/slo-profiles/${id}/preview`);
+  },
+  // Verdict
+  getVerdict(id: string): Promise<VerdictResponse> {
+    return request(`/runs/${id}/verdict`);
+  },
+  whatIfVerdict(id: string, slo: Partial<SloRules> & { minRequests?: number }): Promise<VerdictResponse> {
+    return request(`/runs/${id}/verdict/what-if`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(slo) });
   },
 };
 

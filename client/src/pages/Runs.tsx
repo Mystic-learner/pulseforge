@@ -76,6 +76,13 @@ export default function Runs() {
                 <Status tone={r.status === "COMPLETED" ? "green" : r.status === "FAILED" || r.status === "CANCELLED" ? "red" : "amber"}>
                   {r.status.toLowerCase()}
                 </Status>
+                {r.verdict && (
+                  <span style={{ marginLeft: 4, display: "inline-block" }}>
+                    <Status tone={r.verdict === "PASS" ? "green" : r.verdict === "FAIL" ? "red" : "amber"}>
+                      {r.verdict}
+                    </Status>
+                  </span>
+                )}
                 {r.status !== "RUNNING" && !r.samplesComplete && r.metrics.requestCount > 0 && (
                   <small style={{ display: "block", color: "#F2B84B", marginTop: 2 }}>incomplete data</small>
                 )}

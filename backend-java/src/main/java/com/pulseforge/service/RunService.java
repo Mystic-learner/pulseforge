@@ -1,5 +1,6 @@
 package com.pulseforge.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulseforge.model.Metrics;
 import com.pulseforge.model.Pattern;
 import com.pulseforge.model.Run;
@@ -7,18 +8,24 @@ import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunSample;
 import com.pulseforge.model.RunStatus;
 import com.pulseforge.model.RunStep;
+import com.pulseforge.model.RunVerdict;
 import com.pulseforge.model.Sample;
+import com.pulseforge.model.SloProfile;
+import com.pulseforge.model.SloRules;
 import com.pulseforge.model.StepPlan;
 import com.pulseforge.repository.RunRepository;
 import com.pulseforge.repository.RunSampleRepository;
 import com.pulseforge.repository.RunStepRepository;
+import com.pulseforge.repository.SloProfileRepository;
 import com.pulseforge.worker.HeaderMasker;
 import com.pulseforge.worker.LoadWorker;
 import com.pulseforge.worker.RunEventBus;
 import com.pulseforge.worker.RunSampler;
+import com.pulseforge.worker.RunVerdictEvaluator;
 import com.pulseforge.worker.SampleWriter;
 import com.pulseforge.worker.StepRunner;
 import com.pulseforge.worker.TargetRewriter;
+import com.pulseforge.worker.VerdictTimeline;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +35,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.net.URI;
 import java.time.Instant;
+import java.util.stream.Collectors;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,10 +58,12 @@ public class RunService {
     private final RunRepository runs;
     private final RunSampleRepository sampleRepo;
     private final RunStepRepository stepRepo;
+    private final SloProfileRepository profileRepo;
     private final LoadWorker worker;
     private final StepRunner stepRunner;
     private final ExecutorService workerPool;
     private final RunEventBus eventBus;
+    private final ObjectMapper objectMapper;
     private final int maxUsers;
     private final int maxDurationSeconds;
     private final boolean allowAnyHost;
@@ -67,10 +77,12 @@ public class RunService {
         RunRepository runs,
         RunSampleRepository sampleRepo,
         RunStepRepository stepRepo,
+        SloProfileRepository profileRepo,
         LoadWorker worker,
         StepRunner stepRunner,
         ExecutorService workerPool,
         RunEventBus eventBus,
+        ObjectMapper objectMapper,
         @Value("${pulseforge.max-users:500}") int maxUsers,
         @Value("${pulseforge.max-duration-seconds:600}") int maxDurationSeconds,
         @Value("${pulseforge.allow-any-host:false}") boolean allowAnyHost,
@@ -79,10 +91,12 @@ public class RunService {
         this.runs = runs;
         this.sampleRepo = sampleRepo;
         this.stepRepo = stepRepo;
+        this.profileRepo = profileRepo;
         this.worker = worker;
         this.stepRunner = stepRunner;
         this.workerPool = workerPool;
         this.eventBus = eventBus;
+        this.objectMapper = objectMapper;
         this.maxUsers = maxUsers;
         this.maxDurationSeconds = maxDurationSeconds;
         this.allowAnyHost = allowAnyHost;
@@ -98,6 +112,7 @@ public class RunService {
     public Run createRun(RunRequest request) {
         validate(request);
         Run run = new Run("run-" + UUID.randomUUID(), request, RunStatus.QUEUED, new Metrics(), Instant.now());
+        attachSlo(request, run);
         runs.insert(run);
         return maskHeaders(run);
     }
@@ -200,6 +215,82 @@ public class RunService {
         return m;
     }
 
+    // ── verdict ───────────────────────────────────────────────────────────────
+
+    public Map<String, Object> getVerdict(String id) {
+        Run run = runs.findById(id).orElse(null);
+        if (run == null) return null;
+
+        SloRules slo = run.getSlo();
+        RunStatus status = run.getStatus();
+        boolean isTerminal = status == RunStatus.COMPLETED
+            || status == RunStatus.FAILED || status == RunStatus.CANCELLED;
+
+        RunVerdict verdict;
+        if (!isTerminal) {
+            // Live / queued — evaluate from latest stored metrics, final=false
+            verdict = RunVerdictEvaluator.evaluate(slo, run.getMetrics(), status, false,
+                run.getSloProfileName());
+        } else {
+            String storedJson = runs.findVerdictJson(id);
+            if (storedJson != null && !storedJson.isBlank()) {
+                try {
+                    verdict = objectMapper.readValue(storedJson, RunVerdict.class);
+                } catch (Exception ex) {
+                    verdict = recomputeOnRead(slo, run);
+                }
+            } else if (slo != null) {
+                // Crash / legacy case — compute deterministically from stored metrics
+                verdict = recomputeOnRead(slo, run);
+            } else {
+                verdict = RunVerdictEvaluator.evaluate(null, run.getMetrics(), status, false, null);
+            }
+        }
+
+        List<RunSample> samples = isTerminal ? sampleRepo.findByRunId(id) : List.of();
+        VerdictTimeline.TimelineResult timeline = VerdictTimeline.compute(slo, samples);
+        return buildVerdictResponse(id, verdict, timeline);
+    }
+
+    public Map<String, Object> whatIfVerdict(String id, SloRules slo) {
+        Run run = runs.findById(id).orElse(null);
+        if (run == null) return null;
+        if (run.getRequest().getStepPlan() != null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "not applicable to breaking-point runs");
+        RunVerdict verdict = RunVerdictEvaluator.evaluate(slo, run.getMetrics(), run.getStatus(),
+            true, null);
+        List<RunSample> samples = sampleRepo.findByRunId(id);
+        VerdictTimeline.TimelineResult timeline = VerdictTimeline.compute(slo, samples);
+        return buildVerdictResponse(id, verdict, timeline);
+    }
+
+    private RunVerdict recomputeOnRead(SloRules slo, Run run) {
+        RunVerdict base = RunVerdictEvaluator.evaluate(slo, run.getMetrics(), run.getStatus(),
+            false, run.getSloProfileName());
+        return new RunVerdict(base.verdict(), base.finalVerdict(), base.partial(),
+            true, false, base.reason(), base.requests(), base.minRequests(),
+            base.profileName(), base.rules());
+    }
+
+    private Map<String, Object> buildVerdictResponse(String runId, RunVerdict v,
+                                                      VerdictTimeline.TimelineResult timeline) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("runId",          runId);
+        m.put("verdict",        v.verdict());
+        m.put("finalVerdict",   v.finalVerdict());
+        m.put("partial",        v.partial());
+        m.put("computedOnRead", v.computedOnRead());
+        m.put("adHoc",          v.adHoc());
+        m.put("reason",         v.reason());
+        m.put("requests",       v.requests());
+        m.put("minRequests",    v.minRequests());
+        m.put("profileName",    v.profileName());
+        m.put("rules",          v.rules());
+        m.put("timeline",       timeline);
+        return m;
+    }
+
     // ── analysis ──────────────────────────────────────────────────────────────
 
     public Map<String, Object> getAnalysis(String id) {
@@ -214,15 +305,23 @@ public class RunService {
         }
         List<String> evidence = new ArrayList<>();
         evidence.add("p95 latency was " + round(metrics.getP95Ms()) + " ms from " + metrics.getRequestCount() + " observed responses");
-        evidence.add("error rate was " + round(metrics.getErrorRate() * 100) + "% (" + metrics.getErrorCount() + " errors / " + metrics.getRequestCount() + " requests)");
+        evidence.add("error rate was " + round(metrics.getErrorRate() != null ? metrics.getErrorRate() * 100 : 0) + "% (" + metrics.getErrorCount() + " errors / " + metrics.getRequestCount() + " requests)");
         evidence.add("throughput was " + round(metrics.getThroughput()) + " req/s over the collected window");
+
         String diagnosis;
-        if (metrics.getErrorRate() != null && metrics.getErrorRate() >= 0.05)
-            diagnosis = "Observed error rate is elevated; inspect failing responses before scaling traffic.";
-        else if (metrics.getP95Ms() != null && metrics.getP95Ms() >= 300)
-            diagnosis = "Observed p95 latency is high relative to a typical interactive API budget.";
-        else
-            diagnosis = "Observed traffic completed with stable error rate and latency for this run.";
+        SloRules slo = run.getSlo();
+        if (slo != null) {
+            RunVerdict verdict = RunVerdictEvaluator.evaluate(slo, metrics, run.getStatus());
+            if ("PASS".equals(verdict.verdict()))
+                diagnosis = "All SLO rules passed: " + verdict.rules().stream()
+                    .map(r -> r.rule() + "=" + r.result()).collect(java.util.stream.Collectors.joining(", "));
+            else if ("FAIL".equals(verdict.verdict()))
+                diagnosis = "SLO violated: " + verdict.reason();
+            else
+                diagnosis = verdict.reason() != null ? verdict.reason() : "Insufficient data to evaluate SLO";
+        } else {
+            diagnosis = "No SLO set — measurements shown above, no good/bad judgement applied.";
+        }
         analysis.put("diagnosis", diagnosis);
         analysis.put("evidence", evidence);
         return analysis;
@@ -277,6 +376,7 @@ public class RunService {
             if (cancelFlag.get()) run.setFailureReason("Cancelled by user");
             run.setSamplesComplete(!writer.hadFailure());
             run.setMetrics(sampler.getCumulativeMetrics());
+            persistVerdict(run, finalStatus);
             runs.update(run);
 
             eventBus.publishStatus(run.getId(), finalStatus, run.getFailureReason());
@@ -284,13 +384,14 @@ public class RunService {
 
         } catch (Exception ex) {
             ticker.cancel(false);
-            writer.flush(); // best-effort: save whatever we have
+            writer.flush();
             log.warn("Run {} failed: {}", run.getId(), ex.getMessage());
             run.setStatus(RunStatus.FAILED);
             run.setFinishedAt(Instant.now());
             run.setFailureReason(ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
             run.setSamplesComplete(!writer.hadFailure());
             run.setMetrics(sampler.getCumulativeMetrics());
+            persistVerdict(run, RunStatus.FAILED);
             runs.update(run);
 
             eventBus.publishStatus(run.getId(), RunStatus.FAILED, run.getFailureReason());
@@ -344,6 +445,7 @@ public class RunService {
             if (cancelFlag.get()) run.setFailureReason("Cancelled by user");
             run.setSamplesComplete(!writer.hadFailure());
             run.setMetrics(sampler.getCumulativeMetrics());
+            // Step runs do not get a run-level verdict
             runs.update(run);
 
             eventBus.publishStatus(run.getId(), finalStatus, run.getFailureReason());
@@ -398,6 +500,9 @@ public class RunService {
 
     void validate(RunRequest request) {
         if (request.getStepPlan() != null) {
+            if (request.hasSloFields())
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "slo: not allowed on breaking-point runs");
             validateStepRequest(request);
             return;
         }
@@ -447,6 +552,42 @@ public class RunService {
         request.setDurationSeconds(plan.stepCount() * plan.stepDurationSec());
         request.setThinkTimeMs(plan.thinkTimeMs());
         request.setPattern("BASELINE");
+    }
+
+    private void attachSlo(RunRequest request, Run run) {
+        boolean hasProfileId = request.getSloProfileId() != null;
+        boolean hasCustom = request.getSloP95Ms() != null || request.getSloP99Ms() != null
+            || request.getSloMaxErrorRate() != null || request.getSloMinThroughput() != null
+            || request.getSloMinRequests() != null;
+        if (!hasProfileId && !hasCustom) return;
+        if (hasProfileId && hasCustom)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "slo: cannot specify both profileId and custom fields");
+        SloRules slo;
+        String profileName = null;
+        if (hasProfileId) {
+            SloProfile profile = profileRepo.findById(request.getSloProfileId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "slo.profileId: profile not found"));
+            slo = new SloRules(profile.getP95Ms(), profile.getP99Ms(),
+                profile.getMaxErrorRate(), profile.getMinThroughput(), profile.getMinRequests());
+            profileName = profile.getName();
+        } else {
+            int minReq = request.getSloMinRequests() != null ? request.getSloMinRequests() : 50;
+            slo = SloRules.of(request.getSloP95Ms(), request.getSloP99Ms(),
+                request.getSloMaxErrorRate(), request.getSloMinThroughput(), minReq);
+        }
+        run.setSlo(slo);
+        run.setSloProfileName(profileName);
+    }
+
+    private void persistVerdict(Run run, RunStatus finalStatus) {
+        if (run.getSlo() == null) return;
+        RunVerdict rv = RunVerdictEvaluator.evaluate(run.getSlo(), run.getMetrics(), finalStatus,
+            false, run.getSloProfileName());
+        run.setVerdict(rv.verdict());
+        try { run.setVerdictJson(objectMapper.writeValueAsString(rv)); }
+        catch (Exception ex) { log.warn("Could not serialize verdict for {}: {}", run.getId(), ex.getMessage()); }
     }
 
     private Run maskHeaders(Run run) {

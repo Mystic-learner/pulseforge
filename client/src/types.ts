@@ -40,6 +40,61 @@ export type RunStepResult = {
   measuredAt: string;
 };
 
+export type SloRules = {
+  p95Ms: number | null;
+  p99Ms: number | null;
+  maxErrorRate: number | null;
+  minThroughput: number | null;
+  minRequests: number;
+};
+
+export type SloProfile = {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  p95Ms: number | null;
+  p99Ms: number | null;
+  maxErrorRate: number | null;
+  minThroughput: number | null;
+  minRequests: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type RuleResult = {
+  rule: string;
+  limit: number;
+  measured: number | null;
+  unit: string;
+  result: "PASS" | "FAIL" | "NO_DATA";
+  marginPct: number | null;
+};
+
+export type TimelineResult = {
+  gradedSeconds: number;
+  breachingSeconds: number;
+  breachingPct: number;
+  firstBreachSecond: number | null;
+  longestStreakSeconds: number;
+  noDataSeconds: number;
+  note: string;
+};
+
+export type VerdictResponse = {
+  runId: string;
+  verdict: "PASS" | "FAIL" | "NO_DATA" | null;
+  finalVerdict: boolean;
+  partial: boolean;
+  computedOnRead: boolean;
+  adHoc: boolean;
+  reason: string | null;
+  requests: number;
+  minRequests: number;
+  profileName: string | null;
+  rules: RuleResult[];
+  timeline: TimelineResult | null;
+};
+
 export type Run = {
   id: string;
   request: {
@@ -60,6 +115,9 @@ export type Run = {
   startedAt: string | null;
   finishedAt: string | null;
   failureReason: string | null;
+  slo: SloRules | null;
+  sloProfileName: string | null;
+  verdict: "PASS" | "FAIL" | "NO_DATA" | null;
 };
 
 export type SampleCumulative = {

@@ -7,12 +7,13 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Layout } from "@/components/Layout";
 import { Status } from "@/components/Status";
 import { Metric } from "@/components/Metric";
 import { api, ApiError, fmt } from "@/lib/api";
 import { useEventSource } from "@/hooks/useEventSource";
-import type { Run, Sample, RunStepResult, StepPlan } from "@/types";
+import type { Run, Sample, RunStepResult, StepPlan, VerdictResponse } from "@/types";
 
 function ConnectionBadge({ live, state }: { live: boolean; state: string }) {
   if (!live) return <Status tone="blue">RECORDED</Status>;
@@ -93,6 +94,12 @@ export default function RunDetail() {
   const [historicSteps, setHistoricSteps]     = useState<RunStepResult[]>([]);
   const [elapsed, setElapsed] = useState(0);
   const [stopping, setStopping] = useState(false);
+  const [verdict, setVerdict] = useState<VerdictResponse | null>(null);
+  const [whatIfOpen, setWhatIfOpen] = useState(false);
+  const [whatIfResult, setWhatIfResult] = useState<VerdictResponse | null>(null);
+  const [whatIfP95, setWhatIfP95] = useState("");
+  const [whatIfErr, setWhatIfErr] = useState("");
+  const [whatIfBusy, setWhatIfBusy] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -116,6 +123,23 @@ export default function RunDetail() {
     }
   }, [id, isLive, run?.status]);
 
+  // Verdict polling
+  useEffect(() => {
+    if (!id || !run) return;
+    if (run.status === "QUEUED") return;
+    if (run.request.stepPlan) return; // step runs have no run-level verdict
+    let alive = true;
+    function fetchVerdict() {
+      api.getVerdict(id!).then(v => { if (alive) setVerdict(v); }).catch(() => {});
+    }
+    fetchVerdict();
+    if (isLive) {
+      const t = setInterval(fetchVerdict, 5000);
+      return () => { alive = false; clearInterval(t); };
+    }
+    return () => { alive = false; };
+  }, [id, run?.status, isLive]);
+
   // Reload run metadata when SSE says it's done
   useEffect(() => {
     if (runStatus && runStatus !== "RUNNING" && id) {
@@ -130,6 +154,23 @@ export default function RunDetail() {
     const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
     return () => clearInterval(timer);
   }, [run?.startedAt, isLive]);
+
+  async function runWhatIf() {
+    if (!id) return;
+    setWhatIfBusy(true);
+    try {
+      const slo: Record<string, unknown> = {};
+      if (whatIfP95) slo.p95Ms = parseFloat(whatIfP95);
+      if (whatIfErr) slo.maxErrorRate = parseFloat(whatIfErr) / 100;
+      slo.minRequests = 10;
+      const r = await api.whatIfVerdict(id, slo as Parameters<typeof api.whatIfVerdict>[1]);
+      setWhatIfResult(r);
+    } catch (e) {
+      toast.error("What-if failed", { description: e instanceof ApiError ? e.message : String(e) });
+    } finally {
+      setWhatIfBusy(false);
+    }
+  }
 
   async function stop() {
     if (!id) return;
@@ -241,6 +282,80 @@ export default function RunDetail() {
           <Metric label="p95 latency"     value={liveP95}        note="cumulative" accent="metric-amber" />
           <Metric label="Throughput"      value={liveThroughput} note="last second" />
         </div>
+
+        {/* ── SLO verdict banner (non-step runs only) ── */}
+        {!isStepRun && verdict !== null && (
+          <div style={{ marginTop: "1rem" }}>
+            {verdict.verdict === null ? (
+              <div className="guardrail" style={{ borderColor: "#2a3037" }}>
+                <strong>No SLO set</strong>
+                <span>Attach an SLO profile when creating a run to get a PASS / FAIL verdict.</span>
+              </div>
+            ) : verdict.verdict === "PASS" ? (
+              <div className="guardrail" style={{ borderColor: "#345348" }}>
+                <strong style={{ color: "#4ade80" }}>✓ PASS{!verdict.finalVerdict ? " (so far)" : ""}{verdict.computedOnRead ? " (recomputed)" : ""}</strong>
+                <span>All SLO rules met{verdict.profileName ? ` · ${verdict.profileName}` : ""}.</span>
+              </div>
+            ) : verdict.verdict === "FAIL" ? (
+              <div className="guardrail" style={{ borderColor: "#633c34" }}>
+                <strong style={{ color: "#e05252" }}>✗ FAIL{!verdict.finalVerdict ? " (so far)" : ""}{verdict.partial ? " (partial)" : ""}</strong>
+                <span>{verdict.reason ?? "SLO violated"}{verdict.profileName ? ` · ${verdict.profileName}` : ""}</span>
+              </div>
+            ) : (
+              <div className="guardrail" style={{ borderColor: "#4a3c1a" }}>
+                <strong style={{ color: "#F2B84B" }}>Not enough data</strong>
+                <span>{verdict.reason ?? "Insufficient requests"}{verdict.profileName ? ` · ${verdict.profileName}` : ""}</span>
+              </div>
+            )}
+
+            {/* Rule table */}
+            {verdict.rules && verdict.rules.length > 0 && (
+              <section className="panel" style={{ marginTop: 10 }}>
+                <div style={{ padding: "10px 14px 0", fontSize: 11, color: "#78818b", textTransform: "uppercase", letterSpacing: "0.08em" }}>SLO RULES</div>
+                <div style={{ padding: "0 14px 12px" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 80px", gap: 8, padding: "8px 0 4px", fontSize: 11, color: "#78818b", borderBottom: "1px solid #1d2228" }}>
+                    <span>Rule</span><span>Limit</span><span>Measured</span><span>Margin</span><span>Result</span>
+                  </div>
+                  {verdict.rules.map(r => (
+                    <div key={r.rule} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 80px", gap: 8, padding: "6px 0", fontSize: 12, borderBottom: "1px solid #12171b" }}>
+                      <span className="mono">{r.rule}</span>
+                      <span className="mono">{r.limit} {r.unit}</span>
+                      <span className="mono">{r.measured != null ? `${r.measured.toFixed(3)} ${r.unit}` : "—"}</span>
+                      <span className="mono" style={{ color: r.marginPct != null && r.marginPct > 0 ? "#e05252" : "#4ade80" }}>
+                        {r.marginPct != null ? `${r.marginPct > 0 ? "+" : ""}${r.marginPct.toFixed(1)}%` : "—"}
+                      </span>
+                      <span>
+                        <Status tone={r.result === "PASS" ? "green" : r.result === "FAIL" ? "red" : "amber"}>
+                          {r.result}
+                        </Status>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* What-if */}
+            <div style={{ marginTop: 10 }}>
+              <button className="text-link" onClick={() => { setWhatIfOpen(o => !o); setWhatIfResult(null); }}>
+                {whatIfOpen ? "▼ Hide what-if" : "▶ What if… (ad-hoc re-grade)"}
+              </button>
+              {whatIfOpen && (
+                <div style={{ padding: "12px 0 4px", display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
+                  <label style={{ flex: 1, minWidth: 140 }}>p95 budget (ms)<Input type="number" value={whatIfP95} onChange={e => setWhatIfP95(e.target.value)} placeholder="300" style={{ marginTop: 4 }} /></label>
+                  <label style={{ flex: 1, minWidth: 140 }}>Max error rate (%)<Input type="number" value={whatIfErr} onChange={e => setWhatIfErr(e.target.value)} placeholder="5" style={{ marginTop: 4 }} /></label>
+                  <Button className="ghost-button" disabled={whatIfBusy} onClick={runWhatIf}>Re-grade</Button>
+                </div>
+              )}
+              {whatIfResult && (
+                <div className="guardrail" style={{ marginTop: 8, borderColor: whatIfResult.verdict === "PASS" ? "#345348" : whatIfResult.verdict === "FAIL" ? "#633c34" : "#4a3c1a" }}>
+                  <strong>Ad-hoc: {whatIfResult.verdict ?? "No verdict"}</strong>
+                  <span>{whatIfResult.reason ?? "All rules met"} · not saved</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         <section className="panel chart-panel" style={{ marginTop: "1.5rem" }}>
           <div className="panel-head">

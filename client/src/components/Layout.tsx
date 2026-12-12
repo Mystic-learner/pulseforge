@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileText, GitCompareArrows, History, LayoutDashboard, Menu, Settings2, X, Zap } from "lucide-react";
+import { FileText, GitCompareArrows, History, LayoutDashboard, Menu, Settings2, ShieldCheck, X, Zap } from "lucide-react";
 import { useLocation } from "wouter";
 import { Mark } from "@/components/Mark";
 import { api } from "@/lib/api";
@@ -41,6 +41,7 @@ const NAV = [
   ["/", LayoutDashboard, "Overview"],
   ["/configure", Settings2, "Test configuration"],
   ["/runs", History, "Run history"],
+  ["/slos", ShieldCheck, "SLO profiles"],
   ["/compare", GitCompareArrows, "Compare runs"],
   ["/report", FileText, "Performance report"],
 ] as const;

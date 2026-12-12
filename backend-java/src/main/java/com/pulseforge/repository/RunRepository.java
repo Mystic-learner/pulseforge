@@ -6,6 +6,8 @@ import com.pulseforge.model.Metrics;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunStatus;
+import com.pulseforge.model.RunVerdict;
+import com.pulseforge.model.SloRules;
 import com.pulseforge.model.StepPlan;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -33,6 +35,9 @@ public class RunRepository {
         request.setBody(rs.getString("body"));
         request.setThinkTimeMs(rs.getInt("think_time_ms"));
         request.setStepPlan(readStepPlan(rs.getString("step_plan_json")));
+        // SLO snapshot (may be null for legacy / no-SLO runs)
+        SloRules slo = null;
+        try { slo = readSloRules(rs.getString("slo_json")); } catch (Exception ignored) {}
         Metrics metrics = new Metrics();
         metrics.setRequestCount(rs.getInt("request_count"));
         metrics.setSuccessCount(rs.getInt("success_count"));
@@ -57,6 +62,10 @@ public class RunRepository {
         Timestamp finished = rs.getTimestamp("finished_at");
         run.setFinishedAt(finished == null ? null : finished.toInstant());
         run.setFailureReason(rs.getString("failure_reason"));
+        run.setSlo(slo);
+        try { run.setSloProfileName(rs.getString("slo_profile_name")); } catch (Exception ignored) {}
+        try { run.setVerdict(rs.getString("verdict")); } catch (Exception ignored) {}
+        try { run.setVerdictJson(rs.getString("verdict_json")); } catch (Exception ignored) {}
         return run;
     };
 
@@ -74,8 +83,9 @@ public class RunRepository {
               id, name, url, method, users, duration_seconds, pattern, headers_json, body,
               think_time_ms, step_plan_json, status, samples_complete, created_at,
               request_count, success_count, error_count,
-              avg_latency_ms, p50_ms, p95_ms, p99_ms, throughput, error_rate
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              avg_latency_ms, p50_ms, p95_ms, p99_ms, throughput, error_rate,
+              slo_json, slo_profile_name, verdict, verdict_json
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             run.getId(), request.getName(), request.getUrl(), request.getMethod(),
             request.getUsers(), request.getDurationSeconds(), request.getPattern(),
@@ -84,7 +94,8 @@ public class RunRepository {
             run.getStatus().name(), false, Timestamp.from(run.getCreatedAt()),
             metrics.getRequestCount(), metrics.getSuccessCount(), metrics.getErrorCount(),
             metrics.getAvgLatencyMs(), metrics.getP50Ms(), metrics.getP95Ms(),
-            metrics.getP99Ms(), metrics.getThroughput(), metrics.getErrorRate()
+            metrics.getP99Ms(), metrics.getThroughput(), metrics.getErrorRate(),
+            writeSloRules(run.getSlo()), run.getSloProfileName(), run.getVerdict(), null
         );
     }
 
@@ -96,7 +107,8 @@ public class RunRepository {
               status=?, started_at=?, finished_at=?, failure_reason=?, resolved_url=?,
               samples_complete=?,
               request_count=?, success_count=?, error_count=?,
-              avg_latency_ms=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput=?, error_rate=?
+              avg_latency_ms=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput=?, error_rate=?,
+                verdict=?, verdict_json=?
             WHERE id=?
             """,
             run.getStatus().name(),
@@ -107,6 +119,7 @@ public class RunRepository {
             metrics.getRequestCount(), metrics.getSuccessCount(), metrics.getErrorCount(),
             metrics.getAvgLatencyMs(), metrics.getP50Ms(), metrics.getP95Ms(),
             metrics.getP99Ms(), metrics.getThroughput(), metrics.getErrorRate(),
+            run.getVerdict(), run.getVerdictJson(),
             run.getId()
         );
     }
@@ -175,6 +188,32 @@ public class RunRepository {
         if (json == null || json.isBlank()) return null;
         try { return objectMapper.readValue(json, StepPlan.class); }
         catch (Exception ex) { return null; }
+    }
+
+    private String writeSloRules(SloRules slo) {
+        if (slo == null) return null;
+        try { return objectMapper.writeValueAsString(slo); }
+        catch (Exception ex) { return null; }
+    }
+
+    private SloRules readSloRules(String json) {
+        if (json == null || json.isBlank()) return null;
+        try { return objectMapper.readValue(json, SloRules.class); }
+        catch (Exception ex) { return null; }
+    }
+
+    public String findVerdictJson(String id) {
+        List<String> rows = jdbc.query(
+            "SELECT verdict_json FROM runs WHERE id = ?",
+            (rs, n) -> rs.getString("verdict_json"), id);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public List<Run> findLastCompletedNonStep(int limit) {
+        return jdbc.query(
+            "SELECT * FROM runs WHERE status = 'COMPLETED' AND step_plan_json IS NULL " +
+            "ORDER BY created_at DESC LIMIT ?",
+            mapper, limit);
     }
 
     private static Double getNullableDouble(java.sql.ResultSet rs, String column) throws java.sql.SQLException {

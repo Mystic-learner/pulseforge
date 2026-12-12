@@ -2,6 +2,64 @@
 
 ---
 
+## Feature 6 — Real SLOs (promise → honest verdict)
+
+Every finished fixed-load run can now be graded against named, reusable SLO thresholds. Runs get one honest PASS / FAIL / NO_DATA verdict. Breaking-point runs keep their own per-step verdicts and do not receive a run-level verdict.
+
+### Database
+
+**V6 migration** (`V6__slo_profiles.sql`):
+- `slo_profiles` table: `id`, `name` (unique case-insensitive), `p95_ms`, `p99_ms`, `max_error_rate`, `min_throughput`, `min_requests`, `is_default`, `created_at`, `updated_at`.
+- `runs.slo_json TEXT` — SloRules snapshot (never changes after creation).
+- `runs.slo_profile_name VARCHAR(60)` — name of profile at time of run.
+- `runs.verdict VARCHAR(16)` — fast column for list queries ("PASS"/"FAIL"/"NO_DATA"/NULL).
+- `runs.verdict_json TEXT` — full RunVerdict (rules, reason, flags) without timeline.
+
+### Backend — new models
+
+- **`SloRules`** (record) — 5 fields: `p95Ms`, `p99Ms`, `maxErrorRate`, `minThroughput`, `minRequests`. `SloRules.of()` validates: at least one rule, p99≥p95 if both set, ranges, 10≤minRequests≤10000.
+- **`RuleResult`** (record) — per-rule row: `rule`, `limit`, `measured`, `unit`, `result` (PASS/FAIL/NO_DATA), `marginPct` (positive=beyond limit, negative=headroom).
+- **`RunVerdict`** (record) — `verdict`, `finalVerdict`, `partial`, `computedOnRead`, `adHoc`, `reason`, `requests`, `minRequests`, `profileName`, `rules`.
+- **`SloProfile`** (class) — profile entity with `isDefault` serialized via `@JsonProperty`.
+- **`TimelineResult`** (record inside `VerdictTimeline`) — per-second breach data.
+
+### Backend — new services/workers
+
+- **`RunVerdictEvaluator`** (pure static) — evaluates SloRules + Metrics + RunStatus → RunVerdict. Order: no SLO → null; insufficient requests → NO_DATA; FAILED/CANCELLED → FAIL+partial if breaches, else NO_DATA "did not complete"; any rule fails → FAIL; PASS. RUNNING returns `finalVerdict=false`.
+- **`VerdictTimeline`** (pure static) — grades each `run_samples` row; returns breach count, first breach, longest streak.
+- **`RunSampler`** — histogram now records latency in microseconds (÷1000 on read) for fractional-ms p95/p99 on cumulative metrics.
+
+### Backend — repositories and controllers
+
+- **`SloProfileRepository`** — CRUD, `setDefault` (`@Transactional`), `nameExistsExcluding` (case-insensitive), `findLastCompletedNonStep`.
+- **`SloProfileController`** (`/api/slo-profiles`) — CRUD + `/default` + `/preview` (last 5 completed fixed runs graded ad-hoc).
+- **`RunController`** — added `GET /api/runs/{id}/verdict` and `POST /api/runs/{id}/verdict/what-if`.
+- **`RunService`** — attaches SLO snapshot at `createRun` time; persists verdict in the same `runs.update` call as status at run completion (COMPLETED/FAILED/CANCELLED); `computedOnRead` for crash/legacy; `getAnalysis` now cites SLO rules when present; `getVerdict`, `whatIfVerdict` methods.
+
+### Backend — tests
+
+- **`RunVerdictEvaluatorTest`** (22 tests) — exact limits, margins, NO_DATA, FAILED/CANCELLED, RUNNING, SloRules validation.
+- **`SloProfileApiTest`** (6 tests) — CRUD, duplicate name, setDefault, deleteDefault, SLO on step run rejected.
+- **`RunVerdictApiTest`** (8 tests) — no-SLO run, custom SLO stored, NO_DATA for unstarted, what-if adHoc, what-if validation, what-if on step run rejected, verdict in list.
+
+**Total: 104 tests, 0 failures.**
+
+### Frontend
+
+- **`/slos` page** — list, create, edit, delete, set-default, preview (last 5 runs). Error rate shown/stored as %.
+- **Configure page** — SLO section in load-test mode: "No SLO" / "Use profile" / "Custom" toggle.
+- **RunDetail page** — PASS/FAIL/NO_DATA verdict banner with rule table (rule, limit, measured, margin, result); "What if…" ad-hoc re-grader.
+- **Runs page** — verdict badge alongside status.
+- **types.ts** — `SloRules`, `SloProfile`, `RuleResult`, `TimelineResult`, `VerdictResponse`; `Run` type updated.
+
+### Known limitations (not bugs)
+
+- Acceptance tests (spec §6) require the Docker stack to be running and were not automated in CI.
+- Timeline granularity is per saved sample row (1 s), not per individual request.
+- The 50-profile limit and duplicate-name check are application-layer only (no DB UNIQUE constraint in H2 migration).
+
+---
+
 ## Feature 5 — Breaking-point finder
 
 Finds the VU count at which your API starts violating its SLO by running a staircase: step up users, measure each step, and stop when the SLO is broken `confirmSteps` times in a row.

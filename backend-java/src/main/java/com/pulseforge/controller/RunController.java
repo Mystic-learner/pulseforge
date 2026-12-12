@@ -7,6 +7,7 @@ import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunSample;
 import com.pulseforge.model.RunStatus;
 import com.pulseforge.model.RunStep;
+import com.pulseforge.model.SloRules;
 import com.pulseforge.repository.RunSampleRepository;
 import com.pulseforge.repository.RunStepRepository;
 import com.pulseforge.service.RunService;
@@ -91,6 +92,25 @@ public class RunController {
         Run run = runService.getRun(id);
         if (run == null) return ResponseEntity.notFound().build();
         return ResponseEntity.ok(run);
+    }
+
+    @GetMapping("/runs/{id}/verdict")
+    public ResponseEntity<Map<String, Object>> getVerdict(@PathVariable String id) {
+        Map<String, Object> result = runService.getVerdict(id);
+        if (result == null) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok(result);
+    }
+
+    @PostMapping("/runs/{id}/verdict/what-if")
+    public ResponseEntity<Map<String, Object>> whatIfVerdict(
+        @PathVariable String id,
+        @RequestBody WhatIfBody body
+    ) {
+        SloRules slo = SloRules.of(body.p95Ms, body.p99Ms, body.maxErrorRate, body.minThroughput,
+            body.minRequests != null ? body.minRequests : 50);
+        Map<String, Object> result = runService.whatIfVerdict(id, slo);
+        if (result == null) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok(result);
     }
 
     @GetMapping("/runs/{id}/steps")
@@ -202,5 +222,13 @@ public class RunController {
 
     private static boolean isTerminal(RunStatus status) {
         return status == RunStatus.COMPLETED || status == RunStatus.FAILED || status == RunStatus.CANCELLED;
+    }
+
+    static class WhatIfBody {
+        public Double  p95Ms;
+        public Double  p99Ms;
+        public Double  maxErrorRate;
+        public Double  minThroughput;
+        public Integer minRequests;
     }
 }

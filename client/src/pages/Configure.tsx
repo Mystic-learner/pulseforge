@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Layout } from "@/components/Layout";
 import { Status } from "@/components/Status";
 import { api, ApiError } from "@/lib/api";
-import type { PatternKey, PreviewPoint } from "@/types";
+import type { PatternKey, PreviewPoint, SloProfile } from "@/types";
 
 // ── constants ────────────────────────────────────────────────────────────────
 
@@ -91,7 +91,22 @@ export default function Configure() {
   const [confirmSteps,       setConfirmSteps]       = useState(2);
   const [stepThinkMs,        setStepThinkMs]        = useState(0);
 
+  // ── load-test SLO state ────────────────────────────────────────────────────
+  const [sloMode,           setSloMode]           = useState<"none" | "profile" | "custom">("none");
+  const [sloProfiles,       setSloProfiles]       = useState<SloProfile[]>([]);
+  const [sloProfileId,      setSloProfileId]      = useState("");
+  const [sloCustomP95,      setSloCustomP95]      = useState("");
+  const [sloCustomP99,      setSloCustomP99]      = useState("");
+  const [sloCustomErrPct,   setSloCustomErrPct]   = useState("");
+  const [sloCustomThru,     setSloCustomThru]     = useState("");
+  const [sloCustomMinReq,   setSloCustomMinReq]   = useState("50");
+
   const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // Load SLO profiles once
+  useEffect(() => {
+    api.getSloProfiles().then(setSloProfiles).catch(() => {});
+  }, []);
 
   // Pre-fill from re-run button (load mode only)
   useEffect(() => {
@@ -160,13 +175,24 @@ export default function Configure() {
     try {
       const headersMap: Record<string, string> = { "x-test-source": "pulseforge" };
       headers.filter(r => r.name.trim()).forEach(r => { headersMap[r.name.trim()] = r.value; });
+      const sloPayload: Record<string, unknown> = {};
+      if (sloMode === "profile" && sloProfileId) {
+        sloPayload.sloProfileId = sloProfileId;
+      } else if (sloMode === "custom") {
+        if (sloCustomP95)    sloPayload.sloP95Ms = parseFloat(sloCustomP95);
+        if (sloCustomP99)    sloPayload.sloP99Ms = parseFloat(sloCustomP99);
+        if (sloCustomErrPct) sloPayload.sloMaxErrorRate = parseFloat(sloCustomErrPct) / 100;
+        if (sloCustomThru)   sloPayload.sloMinThroughput = parseFloat(sloCustomThru);
+        if (sloCustomMinReq) sloPayload.sloMinRequests = parseInt(sloCustomMinReq);
+      }
       const created = await api.createRun({
         name: `${pattern.toLowerCase()} / ${url}`,
         url, method, users, durationSeconds: duration,
         pattern, thinkTimeMs: thinkMs,
         headers: headersMap,
         body: isBodyMethod(method) ? body : "",
-      });
+        ...sloPayload,
+      } as Parameters<typeof api.createRun>[0]);
       await api.startRun(created.id);
       toast.success("Test started", { description: `${users} VUs · ${duration}s · ${pattern.toLowerCase()}` });
       navigate(`/runs/${created.id}`);
@@ -493,6 +519,48 @@ export default function Configure() {
                 </span>
               )}
             </div>
+          </section>
+        )}
+
+        {/* ── SLO (load mode only) ── */}
+        {mode === "load" && (
+          <section className="panel form-panel">
+            <div className="panel-head">
+              <div><p className="eyebrow">SLO (OPTIONAL)</p><h2>Grade this run against a promise</h2></div>
+            </div>
+            <div className="pattern-tabs" style={{ marginBottom: 10 }}>
+              <button className={sloMode === "none" ? "pattern-active" : ""} onClick={() => setSloMode("none")}>
+                <span className="pattern-radio" /><strong>No SLO</strong><small>Run without grading.</small>
+              </button>
+              <button className={sloMode === "profile" ? "pattern-active" : ""} onClick={() => setSloMode("profile")}>
+                <span className="pattern-radio" /><strong>Use profile</strong><small>Apply a saved SLO profile.</small>
+              </button>
+              <button className={sloMode === "custom" ? "pattern-active" : ""} onClick={() => setSloMode("custom")}>
+                <span className="pattern-radio" /><strong>Custom</strong><small>Enter thresholds for this run only.</small>
+              </button>
+            </div>
+            {sloMode === "profile" && (
+              <label>
+                Profile
+                <select value={sloProfileId} onChange={e => setSloProfileId(e.target.value)}>
+                  <option value="">Select a profile…</option>
+                  {sloProfiles.map(p => <option key={p.id} value={p.id}>{p.name}{p.isDefault ? " (default)" : ""}</option>)}
+                </select>
+              </label>
+            )}
+            {sloMode === "custom" && (
+              <>
+                <div className="form-row three">
+                  <label>p95 budget (ms)<Input type="number" value={sloCustomP95} onFocus={selectAll} onClick={selectAll} onChange={e => setSloCustomP95(e.target.value)} placeholder="300" /></label>
+                  <label>p99 budget (ms)<Input type="number" value={sloCustomP99} onFocus={selectAll} onClick={selectAll} onChange={e => setSloCustomP99(e.target.value)} placeholder="optional" /></label>
+                  <label>Max error rate (%)<Input type="number" value={sloCustomErrPct} onFocus={selectAll} onClick={selectAll} onChange={e => setSloCustomErrPct(e.target.value)} placeholder="5" step="0.1" /></label>
+                </div>
+                <div className="form-row" style={{ marginTop: 8 }}>
+                  <label>Min throughput (req/s)<small className="muted" style={{ display: "block" }}>whole-run average</small><Input type="number" value={sloCustomThru} onFocus={selectAll} onClick={selectAll} onChange={e => setSloCustomThru(e.target.value)} placeholder="optional" /></label>
+                  <label>Min requests<Input type="number" value={sloCustomMinReq} onFocus={selectAll} onClick={selectAll} onChange={e => setSloCustomMinReq(e.target.value)} /></label>
+                </div>
+              </>
+            )}
           </section>
         )}
 

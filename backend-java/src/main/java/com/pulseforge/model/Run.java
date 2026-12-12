@@ -1,5 +1,6 @@
 package com.pulseforge.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.time.Instant;
 
 public class Run {
@@ -13,6 +14,11 @@ public class Run {
     private String failureReason;
     private String resolvedUrl;
     private boolean samplesComplete = false;
+    private SloRules slo;             // null when no SLO attached
+    private String sloProfileName;    // null when no profile
+    private String verdict;           // "PASS"/"FAIL"/"NO_DATA"/null — fast column for list queries
+    @JsonIgnore
+    private String verdictJson;       // serialized RunVerdict (without timeline) — not in API responses
 
     public Run() {}
 
@@ -53,5 +59,18 @@ public class Run {
 
     public boolean isSamplesComplete() { return samplesComplete; }
     public void setSamplesComplete(boolean samplesComplete) { this.samplesComplete = samplesComplete; }
+
+    public SloRules getSlo() { return slo; }
+    public void setSlo(SloRules slo) { this.slo = slo; }
+
+    public String getSloProfileName() { return sloProfileName; }
+    public void setSloProfileName(String sloProfileName) { this.sloProfileName = sloProfileName; }
+
+    public String getVerdict() { return verdict; }
+    public void setVerdict(String verdict) { this.verdict = verdict; }
+
+    @JsonIgnore
+    public String getVerdictJson() { return verdictJson; }
+    public void setVerdictJson(String verdictJson) { this.verdictJson = verdictJson; }
 }
 
