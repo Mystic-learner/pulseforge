@@ -1,4 +1,4 @@
-export type RunStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+export type RunStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
 export type PatternKey = "BASELINE" | "RAMP_UP" | "SPIKE";
 
 export type Metrics = {
@@ -31,6 +31,29 @@ export type Run = {
   startedAt: string | null;
   finishedAt: string | null;
   failureReason: string | null;
+};
+
+export type SampleCumulative = {
+  totalRequests: number;
+  totalErrors: number;
+  errorRate: number;
+  p50: number | null;
+  p95: number | null;
+  p99: number | null;
+  avg: number | null;
+};
+
+export type Sample = {
+  second: number;
+  activeUsers: number;
+  requests: number;
+  errors: number;
+  throughput: number;
+  p50: number | null;
+  p95: number | null;
+  p99: number | null;
+  avg: number | null;
+  cumulative: SampleCumulative;
 };
 
 export type Analysis = {

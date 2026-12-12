@@ -9,11 +9,12 @@ export function useRuns() {
   const refresh = () =>
     api.getRuns()
       .then(r => { setRuns(r); setApiDown(false); })
-      .catch(() => { setApiDown(true); });
+      .catch(() => setApiDown(true));
 
   useEffect(() => {
     refresh();
-    const id = setInterval(refresh, 2000);
+    // Reduced to 10s — live data comes via SSE on the detail page, not here.
+    const id = setInterval(refresh, 10_000);
     return () => clearInterval(id);
   }, []);
 

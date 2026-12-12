@@ -145,7 +145,7 @@ export default function Configure() {
 
       await api.startRun(created.id);
       toast.success("Test started", { description: `${users} VUs · ${duration}s · ${pattern.toLowerCase()}` });
-      navigate("/");
+      navigate(`/runs/${created.id}`);
     } catch (e) {
       if (e instanceof ApiError) {
         toast.error("Could not start test", { description: e.message });

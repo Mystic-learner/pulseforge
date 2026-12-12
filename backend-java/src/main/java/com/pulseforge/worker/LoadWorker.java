@@ -19,11 +19,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 @Component
@@ -53,15 +53,20 @@ public class LoadWorker {
         this(httpClient, demoServiceUrl, requestTimeoutSeconds, true);
     }
 
-    public List<Observation> execute(Run run, Consumer<List<Observation>> onProgress) {
+    /**
+     * Executes the load test. Each completed observation is delivered to onObservation
+     * immediately — no accumulation in memory. The caller is responsible for aggregation.
+     * cancelFlag: set to true externally to stop the run early (CANCELLED).
+     */
+    public void execute(Run run, Consumer<Observation> onObservation, AtomicBoolean cancelFlag) {
         RunRequest request = run.getRequest();
         URI target = TargetRewriter.resolve(request.getUrl(), demoServiceUrl, allowAnyHost);
         int users = Math.max(1, request.getUsers());
         int durationSeconds = Math.max(1, request.getDurationSeconds());
         Pattern pattern = Pattern.fromValue(request.getPattern());
         Instant runStart = Instant.now();
+        long runStartMs = runStart.toEpochMilli();
         Instant deadline = runStart.plusSeconds(durationSeconds);
-        ConcurrentLinkedQueue<Observation> observations = new ConcurrentLinkedQueue<>();
 
         log.info("Executing run {} against {} with {} VUs for {}s ({})", run.getId(), target, users, durationSeconds, pattern);
 
@@ -69,15 +74,12 @@ public class LoadWorker {
             List<Future<?>> futures = new ArrayList<>(users);
             for (int i = 0; i < users; i++) {
                 PatternScheduler.VuSchedule sched = PatternScheduler.schedule(pattern, i, users, durationSeconds);
-                futures.add(vus.submit(() -> driveVu(target, request, runStart, sched.startMs(), sched.stopMs(), observations)));
+                futures.add(vus.submit(() ->
+                    driveVu(target, request, runStart, runStartMs, sched.startMs(), sched.stopMs(), onObservation, cancelFlag)
+                ));
             }
-            Instant nextSnapshot = Instant.now().plusSeconds(1);
-            while (Instant.now().isBefore(deadline)) {
+            while (Instant.now().isBefore(deadline) && !cancelFlag.get()) {
                 sleepQuietly(100);
-                if (onProgress != null && Instant.now().isAfter(nextSnapshot)) {
-                    onProgress.accept(List.copyOf(observations));
-                    nextSnapshot = Instant.now().plusSeconds(1);
-                }
             }
             for (Future<?> future : futures) {
                 try {
@@ -88,34 +90,34 @@ public class LoadWorker {
             }
             vus.shutdownNow();
         }
-
-        List<Observation> collected = List.copyOf(observations);
-        if (onProgress != null) onProgress.accept(collected);
-        log.info("Run {} collected {} observations", run.getId(), collected.size());
-        return collected;
+        log.info("Run {} worker finished", run.getId());
     }
 
     private void driveVu(
         URI target,
         RunRequest request,
         Instant runStart,
+        long runStartMs,
         long startMs,
         long stopMs,
-        ConcurrentLinkedQueue<Observation> observations
+        Consumer<Observation> onObservation,
+        AtomicBoolean cancelFlag
     ) {
         long waitMs = startMs - Duration.between(runStart, Instant.now()).toMillis();
         if (waitMs > 0) sleepQuietly(waitMs);
 
         Instant deadline = runStart.plusMillis(stopMs);
-        while (Instant.now().isBefore(deadline) && !Thread.currentThread().isInterrupted()) {
-            observations.add(send(target, request));
+        while (Instant.now().isBefore(deadline)
+               && !Thread.currentThread().isInterrupted()
+               && !cancelFlag.get()) {
+            onObservation.accept(send(target, request, runStartMs));
             if (request.getThinkTimeMs() > 0) {
                 sleepQuietly(request.getThinkTimeMs());
             }
         }
     }
 
-    Observation send(URI target, RunRequest request) {
+    Observation send(URI target, RunRequest request, long runStartMs) {
         String method = request.getMethod() == null ? "GET" : request.getMethod().trim().toUpperCase();
         String body = request.getBody() == null ? "" : request.getBody();
         HttpRequest.BodyPublisher publisher = needsBody(method) && !body.isBlank()
@@ -132,17 +134,20 @@ public class LoadWorker {
                 }
             });
         }
-        long started = System.nanoTime();
+        long nanoStart = System.nanoTime();
         try {
             HttpResponse<Void> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.discarding());
-            double latencyMs = (System.nanoTime() - started) / 1_000_000.0;
+            double latencyMs = (System.nanoTime() - nanoStart) / 1_000_000.0;
+            long completedAtMs = System.currentTimeMillis() - runStartMs;
             int status = response.statusCode();
-            return new Observation(latencyMs, status, status >= 200 && status < 300);
+            return new Observation(latencyMs, status, status >= 200 && status < 300, completedAtMs);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return new Observation((System.nanoTime() - started) / 1_000_000.0, 0, false);
+            double latencyMs = (System.nanoTime() - nanoStart) / 1_000_000.0;
+            return new Observation(latencyMs, 0, false, System.currentTimeMillis() - runStartMs);
         } catch (Exception ex) {
-            return new Observation((System.nanoTime() - started) / 1_000_000.0, 0, false);
+            double latencyMs = (System.nanoTime() - nanoStart) / 1_000_000.0;
+            return new Observation(latencyMs, 0, false, System.currentTimeMillis() - runStartMs);
         }
     }
 

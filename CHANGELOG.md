@@ -2,6 +2,79 @@
 
 ---
 
+## Feature 3 — Live SSE streaming
+
+### Backend
+
+**`Observation`** — added `completedAtMs` (ms since worker started); all tests updated
+
+**`RunStatus`** — added `CANCELLED`
+
+**`Sample`** record — one per second: `second`, `activeUsers`, `requests`, `errors`, `throughput`, per-second `p50/p95/p99/avg` (null when no requests — never a fake zero), and a `Cumulative` nested record for running totals
+
+**`SampleBuffer`** — in-memory replay buffer, max 600 samples; supports `since(fromEventId)` for reconnect
+
+**`RunSampler`** — per-run aggregator:
+- Worker virtual threads call `accept(Observation)` lock-free via `ConcurrentLinkedQueue`
+- Scheduled ticker calls `tick()` every second: drains the queue, computes per-second exact percentiles (small window), accumulates into `HdrHistogram` (fixed memory, no re-sorting)
+- `getCumulativeMetrics()` reads from the histogram — accurate percentiles, O(1) memory regardless of run length
+
+**`RunEventBus`** (`@Component`) — manages SSE subscribers per run:
+- `initRun` / `cleanupRun` (10-minute deferred buffer cleanup)
+- `subscribe(runId, currentStatus, fromEventId)` — synchronized replay + live-listener add, no gap between them
+- `publishSample` / `publishStatus` / `publishDone` — dead clients are removed automatically
+- Keepalive comment every 15s to prevent proxy disconnects
+- Max 20 viewers per run
+
+**`LoadWorker`** — refactored:
+- Signature: `execute(Run, Consumer<Observation>, AtomicBoolean cancelFlag)`
+- Each VU calls `onObservation.accept(obs)` per response — no accumulation in memory, no O(n) copy
+- `cancelFlag` checked in main loop and in each VU thread → enables `stopRun`
+- `completedAtMs` recorded in every `Observation`
+
+**`RunService`** — integrated:
+- `ScheduledExecutorService samplerPool` ticks the sampler every second; flushes to DB every 5 ticks
+- `cancelFlags` map → `stopRun(id)` sets the flag; worker exits cleanly
+- Publishes `status` + `done` SSE events on completion/failure/cancellation
+- Final metrics written from `RunSampler.getCumulativeMetrics()`
+
+**`RunController`**:
+- `GET /api/runs/{id}/events` — SSE endpoint; sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`; reads `Last-Event-ID` header for reconnect
+- `POST /api/runs/{id}/stop` — signals cancellation
+
+**`pom.xml`** — added `org.hdrhistogram:HdrHistogram:2.2.2`; restored `spring-boot-starter-webflux` as `test` scope (provides `WebTestClient` for SSE integration tests)
+
+---
+
+### Frontend
+
+**`useEventSource` hook** — wraps native `EventSource`; tracks `Last-Event-ID` for reconnect; handles `sample`, `status`, `done`, `keepalive` events; caps browser-side sample buffer at 600; exposes `connectionState` (connecting / live / reconnecting / ended)
+
+**`RunDetail` page** (`/runs/:id`) — new live page:
+- Connection badge: LIVE (pulsing), RECONNECTING, ENDED
+- Progress bar: elapsed vs duration
+- 4 stat cards updating live from `sample.cumulative`
+- Main `ComposedChart`: p95 latency (line, left axis) + requests per second (bar, right axis); animation off; tooltip shows request count so a p99 from 3 requests isn't over-trusted
+- Active users `AreaChart` (step shape, matches crowd-shape preview from Configure)
+- Errors-per-second `BarChart`
+- Stop button (visible only while RUNNING)
+- Links to run history and full report
+
+**`Configure`** — after a successful start, navigates to `/runs/:id` instead of `/`
+
+**`App.tsx`** — added `/runs/:id` route
+
+**`useRuns`** — polling interval reduced from 2s to 10s (live data comes via SSE, not polling)
+
+---
+
+### Tests
+
+- `MetricAggregationTest` — updated `Observation` constructor calls for new `completedAtMs` field
+- `RealLoadWorkerTest` — updated for new `execute(run, callback, cancelFlag)` signature; asserts `completedAtMs >= 0`
+
+---
+
 ## Feature 2 — Full test form, real patterns, safe targets
 
 ### Backend

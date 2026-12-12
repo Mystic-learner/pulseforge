@@ -14,7 +14,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -44,11 +46,13 @@ class RealLoadWorkerTest {
             request.setDurationSeconds(1);
             request.setPattern("BASELINE");
             Run run = new Run("run-test", request, RunStatus.RUNNING, null, Instant.now());
-            List<Observation> observations = worker.execute(run, snapshot -> {});
+            CopyOnWriteArrayList<Observation> observations = new CopyOnWriteArrayList<>();
+            worker.execute(run, observations::add, new AtomicBoolean(false));
             assertTrue(observations.size() >= 1);
             assertEquals(observations.size(), hits.get());
             assertTrue(observations.stream().allMatch(Observation::success));
             assertTrue(observations.stream().allMatch(o -> o.latencyMs() >= 0));
+            assertTrue(observations.stream().allMatch(o -> o.completedAtMs() >= 0));
         } finally {
             server.stop(0);
         }

@@ -53,11 +53,17 @@ export const api = {
   startRun(id: string): Promise<{ status: string }> {
     return request(`/runs/${id}/start?confirm=true`, { method: "POST" });
   },
+  stopRun(id: string): Promise<{ status: string }> {
+    return request(`/runs/${id}/stop`, { method: "POST" });
+  },
   getAnalysis(id: string): Promise<Analysis> {
     return request(`/runs/${id}/analysis`);
   },
   getPatternPreview(pattern: string, users: number, duration: number): Promise<PreviewPoint[]> {
     return request(`/patterns/preview?pattern=${encodeURIComponent(pattern)}&users=${users}&duration=${duration}`);
+  },
+  eventsUrl(id: string): string {
+    return `${BASE}/runs/${id}/events`;
   },
 };
 

@@ -25,11 +25,11 @@ class MetricAggregationTest {
     @Test
     void percentilesAndRatesComeOnlyFromCapturedLatencies() {
         List<Observation> observations = List.of(
-            new Observation(10, 200, true),
-            new Observation(20, 200, true),
-            new Observation(30, 200, true),
-            new Observation(40, 500, false),
-            new Observation(100, 200, true)
+            new Observation(10, 200, true,  100),
+            new Observation(20, 200, true,  200),
+            new Observation(30, 200, true,  300),
+            new Observation(40, 500, false, 400),
+            new Observation(100, 200, true, 500)
         );
         Metrics metrics = MetricAggregator.from(observations, Duration.ofSeconds(2));
         assertEquals(5, metrics.getRequestCount());
