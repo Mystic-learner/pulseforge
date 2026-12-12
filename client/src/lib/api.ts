@@ -39,6 +39,7 @@ export const api = {
     durationSeconds: number; pattern: string; thinkTimeMs: number;
     headers: Record<string, string>; body: string;
     stepPlan?: StepPlan;
+    skipTlsVerification?: boolean;
     sloProfileId?: string;
     sloP95Ms?: number; sloP99Ms?: number; sloMaxErrorRate?: number;
     sloMinThroughput?: number; sloMinRequests?: number;
