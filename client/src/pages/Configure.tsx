@@ -63,7 +63,7 @@ export default function Configure() {
   const [preview, setPreview]   = useState<PreviewPoint[]>([]);
   const [busy, setBusy]         = useState(false);
 
-  const previewTimer = useRef<ReturnType<typeof setTimeout>>();
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   // Pre-fill from re-run button
   useEffect(() => {
@@ -197,7 +197,7 @@ export default function Configure() {
             {url && <small className="muted" style={{ marginTop: 4, display: "block" }}>{hostHint(url)}</small>}
           </label>
 
-          <div className="form-row">
+          <div className="form-row three">
             <label>
               Method
               <select value={method} onChange={e => setMethod(e.target.value)}>
@@ -224,7 +224,7 @@ export default function Configure() {
               <button className="text-link" onClick={addHeader}><Plus size={13} /> Add header</button>
             </div>
             {headers.map(row => (
-              <div key={row.id} className="form-row" style={{ marginBottom: 4 }}>
+              <div key={row.id} className="form-row with-action" style={{ marginBottom: 4 }}>
                 <Input
                   placeholder="Name"
                   value={row.name}

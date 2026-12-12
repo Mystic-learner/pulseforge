@@ -210,8 +210,8 @@ public class RunService {
                 }
                 tick[0]++;
                 if (tick[0] % 5 == 0) {
-                    run.setMetrics(sampler.getCumulativeMetrics());
-                    runs.update(run);
+                    // metrics-only update: never overwrites status, so a finishing run can't flip back
+                    runs.updateMetrics(run.getId(), sampler.getCumulativeMetrics());
                 }
             } catch (Exception ex) {
                 log.warn("Sampler tick error for run {}: {}", run.getId(), ex.getMessage());
@@ -289,7 +289,8 @@ public class RunService {
     }
 
     void validate(RunRequest request) {
-        TargetRewriter.requireHttp(request.getUrl(), allowAnyHost);
+        // resolve() covers requireHttp AND the Docker-loopback check; throws IllegalArgumentException → 400
+        TargetRewriter.resolve(request.getUrl(), demoServiceUrl, allowAnyHost);
         if (request.getUsers() < 1 || request.getUsers() > maxUsers)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Users must be between 1 and " + maxUsers);
         if (request.getDurationSeconds() < 1 || request.getDurationSeconds() > maxDurationSeconds)

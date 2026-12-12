@@ -41,7 +41,6 @@ public class RunSampleRepository {
               (run_id,elapsed_sec,sampled_at,active_users,requests,errors,
                errors_4xx,errors_5xx,errors_network,avg_ms,p50_ms,p95_ms,p99_ms,max_ms)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT (run_id, elapsed_sec) DO NOTHING
             """,
             samples,
             samples.size(),

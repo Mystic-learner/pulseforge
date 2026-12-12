@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
-import { FileText, GitCompareArrows, History, LayoutDashboard, Menu, Play, Settings2, X } from "lucide-react";
+import { FileText, GitCompareArrows, History, LayoutDashboard, Menu, Settings2, X, Zap } from "lucide-react";
 import { useLocation } from "wouter";
 import { Mark } from "@/components/Mark";
 import { api } from "@/lib/api";
+
+const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
+const SWAGGER_URL = BASE.replace(/\/api$/, "") + "/swagger-ui.html";
 
 function HealthDot() {
   const [up, setUp] = useState<boolean | null>(null);
@@ -19,15 +22,16 @@ function HealthDot() {
   }, []);
   return (
     <div className="demo-callout">
-      <Play size={16} />
+      <Zap size={16} />
       <div>
-        <strong>Demo service</strong>
-        <span>localhost:8081</span>
+        <strong>API</strong>
+        <span style={{ color: up === null ? "#78818b" : up ? "#4caf7d" : "#e05252" }}>
+          {up === null ? "checking…" : up ? "reachable" : "unreachable"}
+        </span>
       </div>
       <span
         className="live-dot"
         style={{ background: up === null ? "#78818b" : up ? "#4caf7d" : "#e05252" }}
-        title={up === null ? "Checking…" : up ? "API reachable" : "API unreachable"}
       />
     </div>
   );
@@ -77,7 +81,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <div className="sidebar-bottom">
           <HealthDot />
           <a
-            href="http://localhost:8080/swagger-ui.html"
+            href={SWAGGER_URL}
             target="_blank"
             rel="noreferrer"
             className="nav-item"

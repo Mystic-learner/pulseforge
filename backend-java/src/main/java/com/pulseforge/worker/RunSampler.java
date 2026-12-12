@@ -18,6 +18,8 @@ public class RunSampler {
     private final List<Map<String, Object>> vuCountBySecond;
     private final Histogram histogram = new Histogram(MAX_LATENCY_MS, 3);
     private final ConcurrentLinkedQueue<Observation> incoming = new ConcurrentLinkedQueue<>();
+    // Wall-clock start for accurate throughput — not tick count, which includes extra flush ticks.
+    private final long startMs = System.currentTimeMillis();
 
     private int second = 0;
     private long totalRequests = 0;
@@ -27,23 +29,25 @@ public class RunSampler {
         this.vuCountBySecond = PatternScheduler.preview(pattern, users, durationSeconds);
     }
 
+    /** Called from worker virtual threads — lock-free. */
     public void accept(Observation obs) {
         incoming.offer(obs);
     }
 
-    public Sample tick() {
+    /** Called once per second by the scheduled ticker. Synchronized to prevent status race. */
+    public synchronized Sample tick() {
         List<Observation> window = drain();
         int s = second++;
         int active = s < vuCountBySecond.size()
             ? (int) vuCountBySecond.get(s).get("activeUsers") : 0;
 
         int req = window.size();
-        if (req == 0) return null; // gap — no fake zero
+        if (req == 0) return null;
 
-        int err     = (int) window.stream().filter(o -> !o.success()).count();
-        int err4xx  = (int) window.stream().filter(o -> o.statusCode() >= 400 && o.statusCode() < 500).count();
-        int err5xx  = (int) window.stream().filter(o -> o.statusCode() >= 500).count();
-        int errNet  = (int) window.stream().filter(o -> o.statusCode() == 0).count();
+        int err    = (int) window.stream().filter(o -> !o.success()).count();
+        int err4xx = (int) window.stream().filter(o -> o.statusCode() >= 400 && o.statusCode() < 500).count();
+        int err5xx = (int) window.stream().filter(o -> o.statusCode() >= 500).count();
+        int errNet = (int) window.stream().filter(o -> o.statusCode() == 0).count();
 
         List<Double> latencies = window.stream()
             .map(Observation::latencyMs).sorted(Comparator.naturalOrder()).toList();
@@ -62,11 +66,11 @@ public class RunSampler {
         return new Sample(s, active, req, err, err4xx, err5xx, errNet, req, p50, p95, p99, avg, max, buildCumulative());
     }
 
-    public Sample flush() {
+    public synchronized Sample flush() {
         return tick();
     }
 
-    public Metrics getCumulativeMetrics() {
+    public synchronized Metrics getCumulativeMetrics() {
         Metrics m = new Metrics();
         m.setRequestCount((int) Math.min(totalRequests, Integer.MAX_VALUE));
         m.setSuccessCount((int) Math.min(totalRequests - totalErrors, Integer.MAX_VALUE));
@@ -77,8 +81,10 @@ public class RunSampler {
             m.setP99Ms((double) histogram.getValueAtPercentile(99.0));
             m.setAvgLatencyMs(histogram.getMean());
         }
-        if (totalRequests > 0 && second > 0) {
-            m.setThroughput((double) totalRequests / second);
+        if (totalRequests > 0) {
+            // Divide by real elapsed seconds, not the tick counter (which includes an extra flush tick).
+            double elapsedSec = Math.max(1.0, (System.currentTimeMillis() - startMs) / 1000.0);
+            m.setThroughput(totalRequests / elapsedSec);
             m.setErrorRate((double) totalErrors / totalRequests);
         }
         return m;

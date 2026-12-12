@@ -47,7 +47,7 @@ export default function Runs() {
           </div>
         </div>
 
-        <section className="panel table-panel">
+        <section className="panel table-panel seven">
           <div className="table-head">
             <span>Run</span>
             <span>Target</span>

@@ -130,6 +130,22 @@ public class RunRepository {
         return jdbc.query("SELECT * FROM runs ORDER BY created_at DESC LIMIT ? OFFSET ?", mapper, limit, offset);
     }
 
+    /** Updates only the metric columns — does NOT touch status, timestamps, or other fields. */
+    public void updateMetrics(String id, Metrics metrics) {
+        jdbc.update(
+            """
+            UPDATE runs SET
+              request_count=?, success_count=?, error_count=?,
+              avg_latency_ms=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput=?, error_rate=?
+            WHERE id=?
+            """,
+            metrics.getRequestCount(), metrics.getSuccessCount(), metrics.getErrorCount(),
+            metrics.getAvgLatencyMs(), metrics.getP50Ms(), metrics.getP95Ms(),
+            metrics.getP99Ms(), metrics.getThroughput(), metrics.getErrorRate(),
+            id
+        );
+    }
+
     public void deleteById(String id) {
         jdbc.update("DELETE FROM runs WHERE id = ?", id);
         // run_samples rows are removed by ON DELETE CASCADE

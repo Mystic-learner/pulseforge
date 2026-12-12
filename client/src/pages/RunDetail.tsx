@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, useLocation } from "wouter";
 import { Download, Square } from "lucide-react";
 import {
@@ -14,24 +14,37 @@ import { api, ApiError, fmt } from "@/lib/api";
 import { useEventSource } from "@/hooks/useEventSource";
 import type { Run, Sample } from "@/types";
 
-function ConnectionBadge({ live }: { live: boolean }) {
-  return live ? (
+function ConnectionBadge({ live, state }: { live: boolean; state: string }) {
+  if (!live) return <Status tone="blue">RECORDED</Status>;
+  if (state === "reconnecting") return <Status tone="amber">RECONNECTING</Status>;
+  if (state === "ended") return <Status tone="amber">ENDED</Status>;
+  return (
     <Status tone="green">
       <span className="pulse-indicator" style={{ display: "inline-flex", gap: 2, marginRight: 4 }}>
         <span /><span /><span />
       </span>
       LIVE
     </Status>
-  ) : (
-    <Status tone="blue">RECORDED</Status>
   );
 }
 
+function usePaddedSamples(samples: Sample[]) {
+  return useMemo(() => {
+    if (!samples.length) return [];
+    const maxSec = Math.max(...samples.map(s => s.second));
+    const bySecond = new Map(samples.map(s => [s.second, s]));
+    return Array.from({ length: maxSec + 1 }, (_, i) =>
+      bySecond.get(i) ?? { second: i, activeUsers: 0, requests: null, errors: null, p95: null, throughput: null, p50: null, p99: null, avg: null, max: null, errors4xx: 0, errors5xx: 0, errorsNetwork: 0, cumulative: null }
+    );
+  }, [samples]);
+}
+
 function RunChart({ samples }: { samples: Sample[] }) {
-  if (!samples.length) return <div className="no-data">No data yet<span>Samples appear as requests complete.</span></div>;
+  const data = usePaddedSamples(samples);
+  if (!data.length) return <div className="no-data">No data yet<span>Samples appear as requests complete.</span></div>;
   return (
     <ResponsiveContainer width="100%" height={260}>
-      <ComposedChart data={samples} isAnimationActive={false}>
+      <ComposedChart data={data} isAnimationActive={false}>
         <CartesianGrid stroke="#293039" strokeDasharray="2 5" vertical={false} />
         <XAxis dataKey="second" tick={{ fill: "#78818b", fontSize: 11 }} axisLine={false} tickLine={false} />
         <YAxis yAxisId="lat" tick={{ fill: "#78818b", fontSize: 11 }} axisLine={false} tickLine={false} label={{ value: "ms", angle: -90, position: "insideLeft", fill: "#78818b", fontSize: 11 }} />
@@ -40,7 +53,7 @@ function RunChart({ samples }: { samples: Sample[] }) {
           isAnimationActive={false}
           contentStyle={{ background: "#171b20", border: "1px solid #343b43", fontSize: 12 }}
           formatter={(val: number, name: string) => [name === "p95" ? `${val} ms` : `${val} req`, name === "p95" ? "p95 latency" : "req/s"]}
-          labelFormatter={(s: number) => `second ${s} · ${samples[s]?.requests ?? 0} requests`}
+          labelFormatter={(idx: number) => { const s = data[idx]; return `second ${idx} · ${s?.requests ?? 0} requests`; }}
         />
         <Legend wrapperStyle={{ fontSize: 12, color: "#78818b" }} />
         <Line yAxisId="lat" type="monotone" dataKey="p95" stroke="#F2B84B" strokeWidth={2} dot={false} isAnimationActive={false} name="p95" connectNulls={false} />
@@ -133,7 +146,7 @@ export default function RunDetail() {
             <p className="lede">{run ? `${run.request.users} VUs · ${run.request.durationSeconds}s · ${run.request.pattern.toLowerCase().replace("_", "-")}` : "Loading…"}</p>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <ConnectionBadge live={isLive} />
+            <ConnectionBadge live={isLive} state={connectionState} />
             {displayStatus && displayStatus !== "RUNNING" && <Status tone={statusTone}>{displayStatus.toLowerCase()}</Status>}
             {!isLive && id && (
               <a href={api.samplesUrl(id)} download>
