@@ -179,7 +179,7 @@ export default function Configure() {
       const headersMap: Record<string, string> = { "x-test-source": "pulseforge" };
       headers.filter(r => r.name.trim()).forEach(r => { headersMap[r.name.trim()] = r.value; });
       const created = await api.createRun({
-        name: `step / ${url}`,
+        name: (() => { try { return `${method} ${new URL(url).pathname} · ${stepStartUsers}→${stepMaxUsers} VUs`; } catch { return `${method} ${url} · ${stepStartUsers}→${stepMaxUsers} VUs`; } })(),
         url, method,
         users: stepMaxUsers,
         durationSeconds: totalDuration,
@@ -393,16 +393,19 @@ export default function Configure() {
               <label>
                 Start users
                 <Input type="number" value={stepStartUsers} min={1} max={500}
+                  onFocus={e => e.target.select()}
                   onChange={e => setStepStartUsers(Number(e.target.value))} />
               </label>
               <label>
                 Step size (users)
                 <Input type="number" value={stepStepUsers} min={1} max={499}
+                  onFocus={e => e.target.select()}
                   onChange={e => setStepStepUsers(Number(e.target.value))} />
               </label>
               <label>
                 Max users
                 <Input type="number" value={stepMaxUsers} min={1} max={500}
+                  onFocus={e => e.target.select()}
                   onChange={e => setStepMaxUsers(Number(e.target.value))} />
               </label>
             </div>
@@ -412,11 +415,13 @@ export default function Configure() {
               <label>
                 Step duration (s) <span style={{ color: "#78838b", fontSize: 10 }}>5–120</span>
                 <Input type="number" value={stepDurationSec} min={5} max={120}
+                  onFocus={e => e.target.select()}
                   onChange={e => setStepDurationSec(Number(e.target.value))} />
               </label>
               <label>
                 Warmup (s) <span style={{ color: "#78838b", fontSize: 10 }}>excluded from measurement</span>
                 <Input type="number" value={stepWarmupSec} min={0} max={stepDurationSec - 2}
+                  onFocus={e => e.target.select()}
                   onChange={e => setStepWarmupSec(Number(e.target.value))} />
               </label>
             </div>
@@ -426,11 +431,13 @@ export default function Configure() {
               <label>
                 p95 budget (ms)
                 <Input type="number" value={sloP95Ms} min={1}
+                  onFocus={e => e.target.select()}
                   onChange={e => setSloP95Ms(Number(e.target.value))} />
               </label>
               <label>
                 Max error rate (%)
                 <Input type="number" value={sloErrorRate} min={0.01} max={100} step={0.1}
+                  onFocus={e => e.target.select()}
                   onChange={e => setSloErrorRate(Number(e.target.value))} />
               </label>
             </div>
@@ -440,16 +447,19 @@ export default function Configure() {
               <label>
                 Min requests / step <span style={{ color: "#78838b", fontSize: 10 }}>≥10</span>
                 <Input type="number" value={minRequestsPerStep} min={10}
+                  onFocus={e => e.target.select()}
                   onChange={e => setMinRequestsPerStep(Number(e.target.value))} />
               </label>
               <label>
                 Confirm steps <span style={{ color: "#78838b", fontSize: 10 }}>1–3</span>
                 <Input type="number" value={confirmSteps} min={1} max={3}
+                  onFocus={e => e.target.select()}
                   onChange={e => setConfirmSteps(Number(e.target.value))} />
               </label>
               <label>
                 Think time (ms)
                 <Input type="number" value={stepThinkMs} min={0} max={5000}
+                  onFocus={e => e.target.select()}
                   onChange={e => setStepThinkMs(Number(e.target.value))} />
               </label>
             </div>
