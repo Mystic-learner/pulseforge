@@ -2,6 +2,7 @@ package com.pulseforge.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulseforge.model.Pattern;
+import com.pulseforge.model.ReportModel;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunSample;
@@ -10,10 +11,12 @@ import com.pulseforge.model.RunStep;
 import com.pulseforge.model.SloRules;
 import com.pulseforge.repository.RunSampleRepository;
 import com.pulseforge.repository.RunStepRepository;
+import com.pulseforge.service.ReportService;
 import com.pulseforge.service.RunService;
 import com.pulseforge.worker.PatternScheduler;
 import com.pulseforge.worker.RunEventBus;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -28,19 +31,22 @@ import java.util.Map;
 @RequestMapping("/api")
 public class RunController {
     private final RunService runService;
+    private final ReportService reportService;
     private final RunEventBus eventBus;
     private final RunSampleRepository sampleRepo;
     private final RunStepRepository stepRepo;
     private final ObjectMapper mapper;
 
-    public RunController(RunService runService, RunEventBus eventBus,
+    public RunController(RunService runService, ReportService reportService,
+                         RunEventBus eventBus,
                          RunSampleRepository sampleRepo, RunStepRepository stepRepo,
                          ObjectMapper mapper) {
-        this.runService = runService;
-        this.eventBus   = eventBus;
-        this.sampleRepo = sampleRepo;
-        this.stepRepo   = stepRepo;
-        this.mapper     = mapper;
+        this.runService    = runService;
+        this.reportService = reportService;
+        this.eventBus      = eventBus;
+        this.sampleRepo    = sampleRepo;
+        this.stepRepo      = stepRepo;
+        this.mapper        = mapper;
     }
 
     @GetMapping("/health")
@@ -122,9 +128,39 @@ public class RunController {
 
     @GetMapping("/runs/{id}/analysis")
     public ResponseEntity<Map<String, Object>> getAnalysis(@PathVariable String id) {
-        Map<String, Object> analysis = runService.getAnalysis(id);
+        Map<String, Object> analysis = reportService.getAnalysisLegacy(id);
         if (analysis == null) return ResponseEntity.notFound().build();
         return ResponseEntity.ok(analysis);
+    }
+
+    @GetMapping("/runs/{id}/report")
+    public ResponseEntity<ReportModel> getReport(@PathVariable String id) {
+        ReportModel report = reportService.getReport(id);
+        return ResponseEntity.ok(report);
+    }
+
+    @GetMapping(value = "/runs/{id}/report.html", produces = "text/html;charset=UTF-8")
+    public ResponseEntity<String> getReportHtml(
+        @PathVariable String id,
+        @RequestParam(defaultValue = "false") boolean download
+    ) {
+        String html = reportService.getReportHtml(id);
+        HttpHeaders headers = new HttpHeaders();
+        if (download) {
+            headers.set(HttpHeaders.CONTENT_DISPOSITION,
+                "attachment; filename=\"report-" + id + ".html\"");
+        }
+        return ResponseEntity.ok().headers(headers)
+            .contentType(MediaType.parseMediaType("text/html;charset=UTF-8"))
+            .body(html);
+    }
+
+    @GetMapping(value = "/runs/{id}/report.md")
+    public ResponseEntity<String> getReportMd(@PathVariable String id) {
+        String md = reportService.getReportMd(id);
+        return ResponseEntity.ok()
+            .contentType(MediaType.parseMediaType("text/markdown; charset=UTF-8"))
+            .body(md);
     }
 
     // ── samples ───────────────────────────────────────────────────────────────

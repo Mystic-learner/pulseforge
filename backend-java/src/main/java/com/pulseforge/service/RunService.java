@@ -3,6 +3,7 @@ package com.pulseforge.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulseforge.model.Metrics;
 import com.pulseforge.model.Pattern;
+import com.pulseforge.model.StepOutcome;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunSample;
@@ -195,8 +196,17 @@ public class RunService {
         Run run = runs.findById(id).orElse(null);
         if (run == null) return null;
         List<RunStep> steps = stepRepo.findByRunId(id);
+        boolean cancelled = run.getStatus() == RunStatus.CANCELLED;
+        StepPlan plan = run.getRequest().getStepPlan();
+        StepOutcome.Result outcome = (plan != null && !steps.isEmpty())
+            ? StepOutcome.derive(plan, steps, cancelled) : null;
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("plan",  run.getRequest().getStepPlan()); // null for plain load runs
+        result.put("plan", plan);
+        if (outcome != null) {
+            result.put("outcome",    outcome.outcome().name());
+            result.put("safeUsers",  outcome.safeUsers());
+            result.put("breakUsers", outcome.breakUsers());
+        }
         result.put("steps", steps.stream().map(this::toStepMap).toList());
         return result;
     }
