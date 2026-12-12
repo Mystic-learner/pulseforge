@@ -1,72 +1,100 @@
 # PulseForge
 
-**API reliability and performance testing, with receipts.**
-Define a load test, watch latency and throughput move live, and get recommendations that cite real measurements, never invented ones.
+An API load testing tool. Point it at an HTTP endpoint, run a test, and get p95/p99 latency, throughput, error rate, and a rule-based diagnosis — all from real observed responses.
 
-![Java 21](https://img.shields.io/badge/Java-21-orange)
-![Spring Boot 3](https://img.shields.io/badge/Spring_Boot-3-6DB33F)
-![React](https://img.shields.io/badge/React-TypeScript-61DAFB)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-TimescaleDB_ready-336791)
-![Docker](https://img.shields.io/badge/Docker-compose-2496ED)
+## Status
 
-[&#9654; Watch the 20-second launch](https://mystic-learner.github.io/pulseforge/)
+| Area | State |
+|---|---|
+| Docker Compose (PostgreSQL + Spring Boot API + demo service) | Working |
+| Load test execution (real HTTP, virtual threads) | Working |
+| Ramp-up and spike patterns | Working |
+| Run history and metrics persistence | Working |
+| Crash recovery (stuck RUNNING → FAILED on restart) | Working |
+| Performance report + rule-based analysis | Working |
+| Run comparison | Working |
+| Live SSE streaming | Planned (feature 3) |
+| Per-second sample table | Planned (feature 4) |
+| Breaking-point finder | Planned (feature 5) |
+| SLO evaluation | Planned (feature 6) |
+| AI-backed analysis | Planned (future) |
 
-## Why PulseForge
+## Quick start
 
-- **Real load, real numbers.** Java 21 virtual threads fire actual HTTP requests. Every p95/p99, throughput, and error-rate figure comes from captured timestamps and status codes.
-- **Live telemetry.** Latency and throughput stream to the React dashboard over SSE as the test runs.
-- **Fail-closed gates.** SLO checks and CI gates never pass without a completed run containing real observations.
-- **Honest AI.** Output is labelled a recommendation and only cites metrics the worker actually produced.
-- **Safe by default.** Explicit confirmation to start, HTTP(S) targets only, capped at 500 virtual users and 600 seconds.
-- **Try it on broken services.** The bundled demo service has intentionally degraded endpoints (N+1, slow external call, pool exhaustion) for PulseForge to find.
+**Prerequisites:** Java 21, Maven, Node.js 20+, pnpm, Docker Desktop.
 
-## Five-minute demo
+```bash
+# Terminal 1 — backend + database + demo service
+docker compose up --build
 
-1. Install Java 21, Maven, Node 20+, pnpm, and Docker Desktop.
-2. Run `docker compose up --build` from the repository root. PostgreSQL, the Spring Boot API, and the intentionally degraded demo service start together.
-3. In a second terminal, run `pnpm install && pnpm dev` and open the printed Vite URL.
-4. Open **Test configuration**, review the prefilled demo target, choose **Baseline**, and select **Confirm & queue test**.
-5. Open **Performance report** to inspect p95/p99, throughput, errors, the rule-based fallback analysis, and the suggested validation test.
+# Terminal 2 — frontend
+pnpm install && pnpm dev
+```
 
-The live demo target is `http://localhost:8081/api/checkout`. Other safe, intentionally problematic endpoints are `/api/n-plus-one`, `/api/slow-external`, `/api/inefficient`, and `/api/pool-exhaustion`.
+Open the Vite URL (default `http://localhost:5173`).
 
-## Repository map
+## How it works
 
-| Area | Location | Responsibility |
-|---|---|---|
-| Frontend | `client/` | React, TypeScript, Vite, Tailwind, Recharts dashboard |
-| API | `backend-java/` | Java 21 / Spring Boot 3 validation, run lifecycle, SSE, worker abstraction |
-| Demo target | `demo-service/` | Local-only endpoint fixtures with controlled latency and failures |
-| Database | `backend-java/src/main/resources/db/migration/` | PostgreSQL + TimescaleDB schema and seed rows |
-| Architecture | `docs/architecture.mmd` | Renderable Mermaid system diagram |
-| Tests | `backend-java/src/test/` | Metric and API test extension points |
+1. Go to **Test configuration** and enter a target URL, pick a pattern (baseline, ramp-up, or spike), and set virtual users and duration.
+2. Click **Confirm & run**. The Spring Boot worker fires real HTTP requests using Java 21 virtual threads.
+3. After the run completes, **Performance report** shows p50/p95/p99 latency, throughput, error rate, and a rule-based recommendation that cites only measured values.
 
-## API and OpenAPI
+## Demo endpoints
 
-The Spring Boot API is served on port 8080. When running, Swagger UI is available at `http://localhost:8080/swagger-ui.html` and the OpenAPI document at `http://localhost:8080/v3/api-docs`. Important endpoints include `GET /api/health`, `GET /api/projects`, `POST /api/runs`, `POST /api/runs/{id}/start?confirm=true`, `GET /api/runs/{id}`, `GET /api/runs/{id}/events`, and `GET /api/runs/{id}/analysis`.
+The demo service runs on `http://localhost:8081` and exposes intentionally problematic endpoints:
 
-## Safety and design decisions
+| Endpoint | Behaviour |
+|---|---|
+| `/api/checkout` | Baseline — one DB query (~80 ms) |
+| `/api/n-plus-one` | 8 sequential DB queries (~640 ms) |
+| `/api/slow-external` | Downstream call (~180 ms) |
+| `/api/inefficient` | 3× redundant work (~240 ms) |
+| `/api/pool-exhaustion` | Pool exhausted, returns 503 (~400 ms) |
 
-Test starts require explicit confirmation. The API rejects non-HTTP(S) targets, more than 500 virtual users, or more than 600 seconds. The first MVP uses a single Java virtual-thread worker abstraction instead of Kafka; the boundary can be replaced by a queue-backed worker pool later. The frontend ships with deterministic demo data so the UI remains inspectable without secrets or a hosted dependency.
+Latency is controlled by `DEMO_DB_LATENCY_MS` and `DEMO_EXTERNAL_LATENCY_MS` in `docker-compose.yml`.
 
-AI output is deliberately labelled a recommendation. The fallback engine never invents metrics: it evaluates only the structured `Metrics` record produced by the worker and cites p95 latency, error rate, and throughput values in each recommendation. A production deployment should add authentication, outbound target allowlists, persistent metric writes, request-level authorization, and a configured model provider that returns schema-validated JSON.
+## API
+
+The Spring Boot API runs on port 8080. Swagger UI is at `http://localhost:8080/swagger-ui.html`.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/health` | Liveness probe |
+| `GET /api/runs` | List all runs, newest first |
+| `POST /api/runs` | Create a run |
+| `POST /api/runs/{id}/start?confirm=true` | Start a queued run |
+| `GET /api/runs/{id}` | Get a single run |
+| `GET /api/runs/{id}/analysis` | Rule-based diagnosis for a completed run |
+
+## Safety
+
+- Only HTTP(S) targets are accepted.
+- Link-local addresses (`169.254.x.x`) are always blocked.
+- By default only `localhost`, `127.0.0.1`, `demo-service`, and `host.docker.internal` are allowed. Set `pulseforge.allow-any-host=true` to allow external targets.
+- Redirects are not followed (a redirect could bypass the allowlist).
+- Maximum 500 virtual users and 600 seconds per run.
+- Every test requires `confirm=true` — there is no accidental start.
+- If the server crashes mid-run, the run is marked `FAILED` with reason `"Interrupted: server restarted during run"` on next startup.
 
 ## Tests
 
-Run frontend type checking and production build with `pnpm check` and `pnpm build`. Run backend tests with `cd backend-java && mvn test`. The project is structured for JUnit and Spring Boot Test coverage of percentile calculation, request validation, lifecycle transitions, and analysis parsing; add a real model adapter only after its contract is pinned with fixtures.
+```bash
+# Backend
+cd backend-java && mvn test
 
-## Environment
+# Frontend type check + production build
+pnpm check && pnpm build
+```
 
-Copy `ENVIRONMENT.template` to `.env.example` or `.env` for local overrides. Never commit credentials. Docker Compose supplies the local database values and the demo service latency knobs.
+## Roadmap
 
-## Limitations and next improvements
+Features in order of planned delivery:
 
-The frontend reads run snapshots from the Spring API and shows `No data available` until an actual run has produced observations. The MVP worker executes real HTTP requests with Java 21 virtual threads and derives every metric from captured response timestamps and status codes; it does not invoke JMeter yet. Run metadata, per-request observations, and timestamped aggregate metric snapshots are persisted in PostgreSQL; the migration uses indexed time-series tables and can be converted to a TimescaleDB hypertable in deployments that provide the extension. The next iteration should add a real JMeter adapter, implement user/project authorization, add resource metrics from the demo container, and wire a schema-constrained AI provider.
-
-## Expanded developer workflow
-
-The console now includes project and target boundaries, an OpenAPI intake screen with JSON path validation and manual fallback messaging, an editable multi-step workload draft, SLO policy entry, trace-correlation boundaries, and a CI enforcement example. Workload steps support method, path, expected status, timeout, retries, think time, failure behavior, and response extraction syntax such as `{{auth_token}}` for later requests.
-
-OpenAPI import is intentionally a validation-first preview. It does not execute imported operations, does not persist secrets, and reports a validation error when the supplied document is invalid or has no discoverable paths. The current worker executes the configured single-request load test; multi-step workload execution is represented as an editable plan with step controls and variable syntax, and is the next orchestration extension.
-
-SLO decisions and CI gates are designed to fail closed: no threshold is marked as passing without a completed run containing real observations. Trace correlation similarly displays no data until the demo service exports real OpenTelemetry context associated with request observations. The included GitHub Actions workflow is an example integration and requires Docker plus a CI verification command to be supplied by the deployment environment.
+1. ~~Honest base, crash recovery, UI cleanup~~ — done
+2. Full test form (users, duration, method, headers, body, all patterns in the worker)
+3. Live SSE streaming — chart draws a real line during a run
+4. Per-second sample table — reopening an old run redraws its full chart
+5. Breaking-point finder — step up VUs until SLO breaks
+6. Real SLO evaluation — PASS / FAIL / NO DATA verdict
+7. Evidence report — exports as JSON and HTML
+8. Run comparison with regression flag

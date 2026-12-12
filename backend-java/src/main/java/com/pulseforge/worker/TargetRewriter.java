@@ -1,11 +1,21 @@
 package com.pulseforge.worker;
 
+import java.net.InetAddress;
 import java.net.URI;
+import java.util.Set;
 
 public final class TargetRewriter {
     private TargetRewriter() {}
 
+    private static final Set<String> SAFE_HOSTS = Set.of(
+        "localhost", "127.0.0.1", "::1", "demo-service", "host.docker.internal"
+    );
+
     public static URI requireHttp(String url) {
+        return requireHttp(url, false);
+    }
+
+    public static URI requireHttp(String url, boolean allowAnyHost) {
         if (url == null || url.isBlank()) {
             throw new IllegalArgumentException("A target URL is required");
         }
@@ -19,18 +29,27 @@ public final class TargetRewriter {
         if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
             throw new IllegalArgumentException("Only HTTP(S) targets are allowed");
         }
-        if (uri.getHost() == null) {
+        String host = uri.getHost();
+        if (host == null) {
             throw new IllegalArgumentException("Target URL must include a host");
+        }
+        if (isLinkLocal(host)) {
+            throw new IllegalArgumentException("Link-local and cloud-metadata addresses are not allowed");
+        }
+        if (!allowAnyHost && !SAFE_HOSTS.contains(host.toLowerCase())) {
+            throw new IllegalArgumentException(
+                "Host '" + host + "' is not in the allowed list. Set pulseforge.allow-any-host=true to allow external targets."
+            );
         }
         return uri;
     }
 
-    /**
-     * When the API runs in Docker, the browser still posts http://localhost:8081.
-     * Rewrite loopback hosts to the demo service hostname inside the compose network.
-     */
     public static URI resolve(String url, String demoServiceUrl) {
-        URI target = requireHttp(url);
+        return resolve(url, demoServiceUrl, false);
+    }
+
+    public static URI resolve(String url, String demoServiceUrl, boolean allowAnyHost) {
+        URI target = requireHttp(url, allowAnyHost);
         if (demoServiceUrl == null || demoServiceUrl.isBlank()) {
             return target;
         }
@@ -59,5 +78,21 @@ public final class TargetRewriter {
             return false;
         }
         return host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("::1");
+    }
+
+    static boolean isLinkLocal(String host) {
+        if (host == null) {
+            return false;
+        }
+        // 169.254.x.x — link-local range used by cloud metadata services (AWS, GCP, Azure)
+        if (host.startsWith("169.254.")) {
+            return true;
+        }
+        try {
+            InetAddress addr = InetAddress.getByName(host);
+            return addr.isLinkLocalAddress();
+        } catch (Exception ex) {
+            return false;
+        }
     }
 }

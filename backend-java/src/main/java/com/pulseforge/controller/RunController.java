@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 import java.util.Map;
+// /api/projects removed in feature-1 (was hardcoded demo data)
 
 @RestController
 @RequestMapping("/api")
@@ -27,21 +28,6 @@ public class RunController {
     @GetMapping("/health")
     public Map<String, String> health() {
         return Map.of("status", "ok");
-    }
-
-    @GetMapping("/projects")
-    public List<Map<String, Object>> projects() {
-        return List.of(Map.of(
-            "id", "project-1",
-            "name", "Acme Platform",
-            "environments", List.of("Local", "Development", "Staging"),
-            "targets", List.of(Map.of(
-                "id", "checkout-api",
-                "name", "Checkout API",
-                "url", "http://localhost:8081/api/checkout",
-                "safety", "explicit confirmation"
-            ))
-        ));
     }
 
     @GetMapping("/runs")

@@ -4,6 +4,7 @@ import com.pulseforge.model.Metrics;
 import com.pulseforge.model.Observation;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
+import com.pulseforge.model.RunStatus;
 import com.pulseforge.repository.RunRepository;
 import com.pulseforge.worker.LoadWorker;
 import com.pulseforge.worker.MetricAggregator;
@@ -33,19 +34,22 @@ public class RunService {
     private final ExecutorService workerPool;
     private final int maxUsers;
     private final int maxDurationSeconds;
+    private final boolean allowAnyHost;
 
     public RunService(
         RunRepository runs,
         LoadWorker worker,
         ExecutorService workerPool,
         @Value("${pulseforge.max-users:500}") int maxUsers,
-        @Value("${pulseforge.max-duration-seconds:600}") int maxDurationSeconds
+        @Value("${pulseforge.max-duration-seconds:600}") int maxDurationSeconds,
+        @Value("${pulseforge.allow-any-host:false}") boolean allowAnyHost
     ) {
         this.runs = runs;
         this.worker = worker;
         this.workerPool = workerPool;
         this.maxUsers = maxUsers;
         this.maxDurationSeconds = maxDurationSeconds;
+        this.allowAnyHost = allowAnyHost;
     }
 
     public List<Run> getAllRuns() {
@@ -57,7 +61,7 @@ public class RunService {
         Run run = new Run(
             "run-" + UUID.randomUUID(),
             request,
-            "QUEUED",
+            RunStatus.QUEUED,
             new Metrics(),
             Instant.now()
         );
@@ -67,14 +71,18 @@ public class RunService {
 
     public void startRun(String id) {
         Run run = runs.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Run not found"));
-        if ("RUNNING".equals(run.getStatus())) {
+        if (run.getStatus() == RunStatus.RUNNING) {
             return;
         }
-        if ("COMPLETED".equals(run.getStatus())) {
+        if (run.getStatus() == RunStatus.COMPLETED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Run already completed");
         }
+        if (run.getStatus() == RunStatus.FAILED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Run has already failed");
+        }
         validate(run.getRequest());
-        run.setStatus("RUNNING");
+        run.setStatus(RunStatus.RUNNING);
+        run.setStartedAt(Instant.now());
         runs.update(run);
         workerPool.submit(() -> execute(run));
     }
@@ -113,15 +121,17 @@ public class RunService {
     }
 
     private void execute(Run run) {
-        Instant started = Instant.now();
         try {
-            List<Observation> observations = worker.execute(run, snapshot -> persistProgress(run, snapshot, started));
-            persistProgress(run, observations, started);
-            run.setStatus("COMPLETED");
+            List<Observation> observations = worker.execute(run, snapshot -> persistProgress(run, snapshot, run.getStartedAt()));
+            persistProgress(run, observations, run.getStartedAt());
+            run.setStatus(RunStatus.COMPLETED);
+            run.setFinishedAt(Instant.now());
             runs.update(run);
         } catch (Exception ex) {
             log.warn("Run {} failed: {}", run.getId(), ex.getMessage());
-            run.setStatus("FAILED");
+            run.setStatus(RunStatus.FAILED);
+            run.setFinishedAt(Instant.now());
+            run.setFailureReason(ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
             runs.update(run);
         }
     }
@@ -136,7 +146,7 @@ public class RunService {
     }
 
     void validate(RunRequest request) {
-        TargetRewriter.requireHttp(request.getUrl());
+        TargetRewriter.requireHttp(request.getUrl(), allowAnyHost);
         if (request.getUsers() < 1 || request.getUsers() > maxUsers) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Users must be between 1 and " + maxUsers);
         }

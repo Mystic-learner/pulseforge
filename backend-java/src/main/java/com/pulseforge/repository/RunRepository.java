@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulseforge.model.Metrics;
 import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
+import com.pulseforge.model.RunStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -42,10 +43,15 @@ public class RunRepository {
         Run run = new Run();
         run.setId(rs.getString("id"));
         run.setRequest(request);
-        run.setStatus(rs.getString("status"));
+        run.setStatus(RunStatus.valueOf(rs.getString("status")));
         run.setMetrics(metrics);
         Timestamp created = rs.getTimestamp("created_at");
         run.setCreatedAt(created == null ? null : created.toInstant());
+        Timestamp started = rs.getTimestamp("started_at");
+        run.setStartedAt(started == null ? null : started.toInstant());
+        Timestamp finished = rs.getTimestamp("finished_at");
+        run.setFinishedAt(finished == null ? null : finished.toInstant());
+        run.setFailureReason(rs.getString("failure_reason"));
         return run;
     };
 
@@ -73,7 +79,7 @@ public class RunRepository {
             request.getPattern(),
             writeHeaders(request.getHeaders()),
             request.getBody(),
-            run.getStatus(),
+            run.getStatus().name(),
             Timestamp.from(run.getCreatedAt()),
             metrics.getRequestCount(),
             metrics.getSuccessCount(),
@@ -92,11 +98,15 @@ public class RunRepository {
         jdbc.update(
             """
             UPDATE runs SET
-              status=?, request_count=?, success_count=?, error_count=?,
+              status=?, started_at=?, finished_at=?, failure_reason=?,
+              request_count=?, success_count=?, error_count=?,
               avg_latency_ms=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput=?, error_rate=?
             WHERE id=?
             """,
-            run.getStatus(),
+            run.getStatus().name(),
+            run.getStartedAt() == null ? null : Timestamp.from(run.getStartedAt()),
+            run.getFinishedAt() == null ? null : Timestamp.from(run.getFinishedAt()),
+            run.getFailureReason(),
             metrics.getRequestCount(),
             metrics.getSuccessCount(),
             metrics.getErrorCount(),
@@ -107,6 +117,16 @@ public class RunRepository {
             metrics.getThroughput(),
             metrics.getErrorRate(),
             run.getId()
+        );
+    }
+
+    public int failOrphanedRuns(String reason) {
+        return jdbc.update(
+            "UPDATE runs SET status=?, failure_reason=?, finished_at=? WHERE status=?",
+            RunStatus.FAILED.name(),
+            reason,
+            Timestamp.from(java.time.Instant.now()),
+            RunStatus.RUNNING.name()
         );
     }
 
