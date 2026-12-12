@@ -6,7 +6,9 @@ import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunSample;
 import com.pulseforge.model.RunStatus;
+import com.pulseforge.model.RunStep;
 import com.pulseforge.repository.RunSampleRepository;
+import com.pulseforge.repository.RunStepRepository;
 import com.pulseforge.service.RunService;
 import com.pulseforge.worker.PatternScheduler;
 import com.pulseforge.worker.RunEventBus;
@@ -27,13 +29,16 @@ public class RunController {
     private final RunService runService;
     private final RunEventBus eventBus;
     private final RunSampleRepository sampleRepo;
+    private final RunStepRepository stepRepo;
     private final ObjectMapper mapper;
 
     public RunController(RunService runService, RunEventBus eventBus,
-                         RunSampleRepository sampleRepo, ObjectMapper mapper) {
+                         RunSampleRepository sampleRepo, RunStepRepository stepRepo,
+                         ObjectMapper mapper) {
         this.runService = runService;
         this.eventBus   = eventBus;
         this.sampleRepo = sampleRepo;
+        this.stepRepo   = stepRepo;
         this.mapper     = mapper;
     }
 
@@ -86,6 +91,13 @@ public class RunController {
         Run run = runService.getRun(id);
         if (run == null) return ResponseEntity.notFound().build();
         return ResponseEntity.ok(run);
+    }
+
+    @GetMapping("/runs/{id}/steps")
+    public ResponseEntity<Map<String, Object>> getSteps(@PathVariable String id) {
+        Map<String, Object> result = runService.getSteps(id);
+        if (result == null) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok(result);
     }
 
     @GetMapping("/runs/{id}/analysis")
@@ -166,6 +178,16 @@ public class RunController {
                     .id(String.valueOf(eventId++))
                     .name("sample")
                     .data(mapper.writeValueAsString(runService.toSampleMap(s))));
+            } catch (Exception e) { break; }
+        }
+        // Replay step events for step runs
+        List<RunStep> steps = stepRepo.findByRunId(runId);
+        for (RunStep step : steps) {
+            try {
+                emitter.send(SseEmitter.event()
+                    .id(String.valueOf(eventId++))
+                    .name("step")
+                    .data(mapper.writeValueAsString(runService.toStepMap(step))));
             } catch (Exception e) { break; }
         }
         try {

@@ -6,6 +6,7 @@ import com.pulseforge.model.Run;
 import com.pulseforge.model.RunRequest;
 import com.pulseforge.model.RunSample;
 import com.pulseforge.model.RunStatus;
+import com.pulseforge.model.RunStep;
 import com.pulseforge.model.Sample;
 import com.pulseforge.model.StepPlan;
 import com.pulseforge.repository.RunRepository;
@@ -171,6 +172,32 @@ public class RunService {
               .append(csv(s.maxMs())).append('\n');
         }
         return sb.toString();
+    }
+
+    // ── steps ─────────────────────────────────────────────────────────────────
+
+    public Map<String, Object> getSteps(String id) {
+        Run run = runs.findById(id).orElse(null);
+        if (run == null) return null;
+        List<RunStep> steps = stepRepo.findByRunId(id);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("plan",  run.getRequest().getStepPlan()); // null for plain load runs
+        result.put("steps", steps.stream().map(this::toStepMap).toList());
+        return result;
+    }
+
+    public Map<String, Object> toStepMap(RunStep s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("stepIndex",    s.stepIndex());
+        m.put("users",        s.users());
+        m.put("verdict",      s.verdict().name());
+        m.put("machineReason",s.machineReason());
+        m.put("humanReason",  s.humanReason());
+        m.put("requests",     s.requests());
+        m.put("p95Ms",        s.p95Ms());
+        m.put("errorRate",    s.errorRate());
+        m.put("measuredAt",   s.measuredAt());
+        return m;
     }
 
     // ── analysis ──────────────────────────────────────────────────────────────
