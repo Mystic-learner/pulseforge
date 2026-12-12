@@ -32,6 +32,13 @@ const PATTERNS: { key: PatternKey; label: string; desc: string }[] = [
 type HeaderRow = { id: string; name: string; value: string };
 type Mode = "load" | "step";
 
+// Deferred select-all — onFocus alone can fire before the browser commits cursor
+// position, causing the selection to get lost. setTimeout(0) queues it after render.
+function selectAll(e: React.FocusEvent<HTMLInputElement> | React.MouseEvent<HTMLInputElement>) {
+  const t = e.currentTarget;
+  setTimeout(() => t.select(), 0);
+}
+
 function hostHint(url: string): string {
   try {
     const u = new URL(url);
@@ -281,12 +288,12 @@ export default function Configure() {
                 Virtual users
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                   <input type="range" min={1} max={500} value={users} onChange={e => setUsers(Number(e.target.value))} style={{ flex: 1 }} />
-                  <Input type="number" value={users} min={1} max={500} onChange={e => setUsers(Number(e.target.value))} style={{ width: 72 }} />
+                  <Input type="number" value={users} min={1} max={500} onFocus={selectAll} onClick={selectAll} onChange={e => setUsers(Number(e.target.value))} style={{ width: 72 }} />
                 </div>
               </label>
               <label>
                 Duration (s)
-                <Input type="number" value={duration} min={1} max={600} onChange={e => setDuration(Number(e.target.value))} />
+                <Input type="number" value={duration} min={1} max={600} onFocus={selectAll} onClick={selectAll} onChange={e => setDuration(Number(e.target.value))} />
               </label>
             </div>
           )}
@@ -337,7 +344,7 @@ export default function Configure() {
               Think time (ms between requests)
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input type="range" min={0} max={5000} step={50} value={thinkMs} onChange={e => setThinkMs(Number(e.target.value))} style={{ flex: 1 }} />
-                <Input type="number" value={thinkMs} min={0} max={5000} onChange={e => setThinkMs(Number(e.target.value))} style={{ width: 88 }} />
+                <Input type="number" value={thinkMs} min={0} max={5000} onFocus={selectAll} onClick={selectAll} onChange={e => setThinkMs(Number(e.target.value))} style={{ width: 88 }} />
               </div>
               {rpsHint !== null && thinkMs > 0 && <small className="muted">≈ {rpsHint} req/s max per user</small>}
             </label>
@@ -393,19 +400,19 @@ export default function Configure() {
               <label>
                 Start users
                 <Input type="number" value={stepStartUsers} min={1} max={500}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setStepStartUsers(Number(e.target.value))} />
               </label>
               <label>
                 Step size (users)
                 <Input type="number" value={stepStepUsers} min={1} max={499}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setStepStepUsers(Number(e.target.value))} />
               </label>
               <label>
                 Max users
                 <Input type="number" value={stepMaxUsers} min={1} max={500}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setStepMaxUsers(Number(e.target.value))} />
               </label>
             </div>
@@ -415,13 +422,13 @@ export default function Configure() {
               <label>
                 Step duration (s) <span style={{ color: "#78838b", fontSize: 10 }}>5–120</span>
                 <Input type="number" value={stepDurationSec} min={5} max={120}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setStepDurationSec(Number(e.target.value))} />
               </label>
               <label>
                 Warmup (s) <span style={{ color: "#78838b", fontSize: 10 }}>excluded from measurement</span>
                 <Input type="number" value={stepWarmupSec} min={0} max={stepDurationSec - 2}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setStepWarmupSec(Number(e.target.value))} />
               </label>
             </div>
@@ -431,13 +438,13 @@ export default function Configure() {
               <label>
                 p95 budget (ms)
                 <Input type="number" value={sloP95Ms} min={1}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setSloP95Ms(Number(e.target.value))} />
               </label>
               <label>
                 Max error rate (%)
                 <Input type="number" value={sloErrorRate} min={0.01} max={100} step={0.1}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setSloErrorRate(Number(e.target.value))} />
               </label>
             </div>
@@ -447,19 +454,19 @@ export default function Configure() {
               <label>
                 Min requests / step <span style={{ color: "#78838b", fontSize: 10 }}>≥10</span>
                 <Input type="number" value={minRequestsPerStep} min={10}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setMinRequestsPerStep(Number(e.target.value))} />
               </label>
               <label>
                 Confirm steps <span style={{ color: "#78838b", fontSize: 10 }}>1–3</span>
                 <Input type="number" value={confirmSteps} min={1} max={3}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setConfirmSteps(Number(e.target.value))} />
               </label>
               <label>
                 Think time (ms)
                 <Input type="number" value={stepThinkMs} min={0} max={5000}
-                  onFocus={e => e.target.select()}
+                  onFocus={selectAll} onClick={selectAll}
                   onChange={e => setStepThinkMs(Number(e.target.value))} />
               </label>
             </div>
