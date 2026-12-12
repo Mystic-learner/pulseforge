@@ -13,6 +13,33 @@ export type Metrics = {
   errorRate: number | null;
 };
 
+export type StepPlan = {
+  startUsers: number;
+  stepUsers: number;
+  stepDurationSec: number;
+  warmupSec: number;
+  maxUsers: number;
+  sloP95Ms: number;
+  sloMaxErrorRate: number;
+  minRequestsPerStep: number;
+  confirmSteps: number;
+  thinkTimeMs: number;
+};
+
+export type StepVerdict = "PASS" | "FAIL" | "NO_DATA";
+
+export type RunStepResult = {
+  stepIndex: number;
+  users: number;
+  verdict: StepVerdict;
+  machineReason: string | null;
+  humanReason: string | null;
+  requests: number;
+  p95Ms: number | null;
+  errorRate: number | null;
+  measuredAt: string;
+};
+
 export type Run = {
   id: string;
   request: {
@@ -23,6 +50,7 @@ export type Run = {
     durationSeconds: number;
     pattern: string;
     thinkTimeMs: number;
+    stepPlan: StepPlan | null;
   };
   status: RunStatus;
   metrics: Metrics;

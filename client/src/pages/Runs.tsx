@@ -69,7 +69,7 @@ export default function Runs() {
                 <small>{r.id}</small>
               </span>
               <span className="mono" style={{ fontSize: 11 }}>{r.resolvedUrl ?? r.request.url}</span>
-              <span className="mono">{r.request.pattern.toLowerCase().replace("_", "-")}</span>
+              <span className="mono">{r.request.stepPlan ? "step" : r.request.pattern.toLowerCase().replace("_", "-")}</span>
               <span className="mono">{r.request.users}</span>
               <span className="mono">{fmt(r.metrics.p95Ms, " ms")}</span>
               <span>

@@ -2,6 +2,87 @@
 
 ---
 
+## Feature 5 — Breaking-point finder
+
+Finds the VU count at which your API starts violating its SLO by running a staircase: step up users, measure each step, and stop when the SLO is broken `confirmSteps` times in a row.
+
+### Database
+
+**V5 migration** (`V5__run_steps.sql`):
+- `step_plan_json TEXT` column added to `runs` (NULL for plain load tests)
+- `run_steps` table: `(run_id, step_index)` PK; columns `users`, `verdict` (PASS/FAIL/NO_DATA), `machine_reason`, `human_reason`, `requests`, `p95_ms`, `error_rate`, `measured_at`; `ON DELETE CASCADE`
+
+---
+
+### Backend
+
+**`StepPlan`** — validated record (10 fields): `startUsers`, `stepUsers`, `stepDurationSec`, `warmupSec`, `maxUsers`, `sloP95Ms`, `sloMaxErrorRate`, `minRequestsPerStep`, `confirmSteps`, `thinkTimeMs`. Factory `StepPlan.of(…, maxDurationSeconds)` throws `ResponseStatusException(400)` with the offending field name. Derived: `stepCount()`, `usersAtStep(i)`, `measureSec()`.
+
+**`StepVerdict`** — record: `verdict` (PASS/FAIL/NO_DATA), `machineReason` (null for non-FAIL), `humanReason` (null for non-FAIL).
+
+**`SloEvaluator`** — pure static class. Equal-to-threshold = PASS; strictly greater = FAIL. Returns NO_DATA when requests < minRequests or latency/errorRate is null.
+
+**`RunStep`** — record mirroring `run_steps` table row.
+
+**`RunStepRepository`** — `insert`, `findByRunId`, `deleteByRunId` (plain INSERT, H2-safe).
+
+**`RunSampler`** — added `RunSampler(IntSupplier activeUsersSupplier)` constructor for stepped mode; caller (step runner) owns an `AtomicInteger` and passes `::get`, updated at each step boundary.
+
+**`DemoService`** — added `/api/capacity` endpoint: `DEMO_CAPACITY` (default 20), `DEMO_SERVICE_MS` (default 50), `DEMO_QUEUE` (default 40). Fair `Semaphore` limits concurrency; excess requests beyond capacity+queue shed immediately with 503. `docker-compose.yml` updated with the three env vars.
+
+**`StepRunner`** — Spring component; for each step: warmup phase (observations to global sampler only) then measurement phase (observations to both global sampler and per-step queue). After measuring: `SloEvaluator.evaluate()` → `RunStepRepository.insert()` → `RunEventBus.publishStep()`. Breaks on `confirmSteps` consecutive FAILs; PASS or NO_DATA resets the streak.
+
+**`LoadWorker`** — added `executeFixed(run, users, durationSec, onObs, cancelFlag)` for flat-VU fixed-duration execution used by StepRunner.
+
+**`RunEventBus`** — added `publishStep(runId, RunStep)` broadcasting a `"step"` SSE event.
+
+**`RunRequest`** — added `stepPlan: StepPlan` field (null = plain load test).
+
+**`RunRepository`** — reads/writes `step_plan_json` via `ObjectMapper`.
+
+**`RunService`** — injected `StepRunner` + `RunStepRepository`; `startRun()` routes by `stepPlan != null`; `executeStepRun()` mirrors `execute()` using `RunSampler(currentVus::get)`; `validateStepRequest()` for step runs (skips pattern/users/duration checks, backfills display fields from the plan); `getSteps(id)` → `{plan, steps[]}`, `toStepMap()`.
+
+**`RunController`** — injected `RunStepRepository`; `GET /api/runs/{id}/steps` returns `{plan, steps[]}`; `replayFromDb()` now also replays `"step"` SSE events after samples.
+
+---
+
+### Tests
+
+| Class | Tests | What is covered |
+|---|---|---|
+| `SloEvaluatorTest` | 12 | PASS/FAIL/NO_DATA, threshold boundaries, equal-to = PASS |
+| `StepPlanTest` | 26 | Every field limit, 600s worst-case cap, `stepCount()`, `usersAtStep()`, `measureSec()` |
+| `StepRunnerTest` | 6 | All-pass, break after N consecutive fails, reset on PASS, NO_DATA no-break, NO_DATA resets streak, cancel-flag abort |
+| `StepsApiTest` | 4 | 404 for unknown run, empty steps for plain run, plan persisted for step run, invalid plan → 400 |
+
+---
+
+### Frontend
+
+**`types.ts`** — added `StepPlan`, `StepVerdict`, `RunStepResult`; `Run.request` gains `stepPlan: StepPlan | null`.
+
+**`lib/api.ts`** — added `getSteps(id)`; `createRun` payload accepts optional `stepPlan`.
+
+**`useEventSource`** — added `steps: RunStepResult[]` state; `"step"` SSE events upsert by `stepIndex`.
+
+**`Configure`**:
+- Mode toggle: "Load test" / "Breaking-point finder" (reuses `.pattern-tabs` CSS)
+- Step plan form: staircase (startUsers/stepUsers/maxUsers), timing (stepDurationSec/warmupSec), SLO thresholds (p95 budget, max error rate %), sampling (minRequestsPerStep/confirmSteps/thinkTimeMs)
+- Computed summary: step count, total duration, amber warning when > 600s or measureSec < 2
+- `/api/capacity` added to DEMO_PRESETS
+- `startStep()` POSTs with `stepPlan` field; navigates to new run
+
+**`RunDetail`**:
+- Step lede: "N steps · X→Y VUs · breaking-point finder"
+- Result banner (finished step runs): red "Breaking point: N VUs" or green "No breaking point found"
+- Staircase BarChart: one bar per expected step, coloured by verdict (PASS=#4ade80, FAIL=#e05252, NO_DATA=#F2B84B, PENDING=#343b43)
+- Step table: Step #, VUs, Verdict, Requests, p95 (ms), Error rate
+- Historic step fetch: `api.getSteps(id)` for finished step runs
+
+**`Runs`** — Pattern column shows "step" for step runs.
+
+---
+
 ## Feature 4 — Saved samples (flight recorder)
 
 ### Database

@@ -1,4 +1,4 @@
-import type { Run, Analysis, PreviewPoint, Sample } from "@/types";
+import type { Run, Analysis, PreviewPoint, Sample, StepPlan, RunStepResult } from "@/types";
 
 const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
 
@@ -38,6 +38,7 @@ export const api = {
     name: string; url: string; method: string; users: number;
     durationSeconds: number; pattern: string; thinkTimeMs: number;
     headers: Record<string, string>; body: string;
+    stepPlan?: StepPlan;
   }): Promise<Run> {
     return request("/runs", {
       method: "POST",
@@ -59,6 +60,9 @@ export const api = {
   },
   getSamples(id: string): Promise<{ samples: Sample[]; complete: boolean }> {
     return request(`/runs/${id}/samples`);
+  },
+  getSteps(id: string): Promise<{ plan: StepPlan | null; steps: RunStepResult[] }> {
+    return request(`/runs/${id}/steps`);
   },
   samplesUrl(id: string): string {
     return `${BASE}/runs/${id}/samples.csv`;
