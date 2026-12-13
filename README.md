@@ -5,25 +5,12 @@ An API load testing tool. Point it at any HTTP endpoint, run a test, and get p95
 ## Architecture
 
 ```mermaid
-flowchart LR
-    U["Browser"] --> F["Frontend (Vite)<br/>localhost:3000"]
-    F -->|"HTTP requests"| B["Spring Boot backend<br/>:8080"]
-    B -->|"live samples (SSE)"| F
-    B <--> D[("PostgreSQL (Docker)<br/>H2 (Render)")]
-    B -->|"load via virtual threads"| M["Demo service<br/>:8081"]
-    B -->|"load via virtual threads"| C["Custom HTTP/HTTPS target"]
-```
-
-### Test run flow
-
-```mermaid
 flowchart TD
-    A["Configure test"] --> B["Confirm & run"]
-    B --> C["Fire real HTTP requests"]
-    C --> D["Stream and save per-second samples"]
-    D --> E["Run detail: chart and verdict"]
-    E --> F["Evidence report<br/>JSON / HTML / Markdown"]
-    E --> G["Compare with another run"]
+    U["Browser"] --> F["Frontend (Vite)<br/>localhost:3000"]
+    F <-->|"HTTP requests and live SSE"| B["Spring Boot backend<br/>:8080"]
+    B <--> D[("PostgreSQL (Docker)<br/>H2 (Render)")]
+    B -->|"test load"| M["Demo service<br/>:8081"]
+    B -->|"test load"| C["Custom HTTP/HTTPS target"]
 ```
 
 ## Quick start
