@@ -2,23 +2,29 @@
 
 An API load testing tool. Point it at any HTTP endpoint, run a test, and get p95/p99 latency, throughput, error rate, an evidence-based report, and a regression verdict against a previous run — all from real observed responses.
 
-## Status
+## Architecture
 
-| Area | State |
-|---|---|
-| Docker Compose (PostgreSQL + Spring Boot API + demo service) | Working |
-| Load test execution (real HTTP, virtual threads) | Working |
-| Ramp-up and spike patterns | Working |
-| Run history and metrics persistence | Working |
-| Crash recovery (stuck RUNNING → FAILED on restart) | Working |
-| Live SSE streaming | Working |
-| Per-second sample table | Working |
-| Breaking-point finder (staircase, SLO evaluation) | Working |
-| Named SLO profiles + per-run verdict (PASS / FAIL / NO_DATA) | Working |
-| Evidence report (JSON, HTML, Markdown exports) | Working |
-| Run comparison with regression verdict + confidence | Working |
-| Baselines (mark a run as the reference for its test) | Working |
-| Custom URL targets (any HTTP/HTTPS endpoint) | Working |
+```mermaid
+flowchart LR
+    U["Browser"] --> F["Frontend (Vite)<br/>localhost:3000"]
+    F -->|"HTTP requests"| B["Spring Boot backend<br/>:8080"]
+    B -->|"live samples (SSE)"| F
+    B <--> D[("PostgreSQL (Docker)<br/>H2 (Render)")]
+    B -->|"load via virtual threads"| M["Demo service<br/>:8081"]
+    B -->|"load via virtual threads"| C["Custom HTTP/HTTPS target"]
+```
+
+### Test run flow
+
+```mermaid
+flowchart TD
+    A["Configure test"] --> B["Confirm & run"]
+    B --> C["Fire real HTTP requests"]
+    C --> D["Stream and save per-second samples"]
+    D --> E["Run detail: chart and verdict"]
+    E --> F["Evidence report<br/>JSON / HTML / Markdown"]
+    E --> G["Compare with another run"]
+```
 
 ## Quick start
 
@@ -83,42 +89,6 @@ The **Custom URL** toggle on the Configure page accepts any HTTP/HTTPS endpoint.
 
 The backend flag `pulseforge.allow-any-host` is `true` by default in Docker Compose. `169.254.x.x` link-local and cloud-metadata addresses are always blocked regardless of this flag.
 
-## API
-
-The Spring Boot API runs on port 8080. Swagger UI is at `http://localhost:8080/swagger-ui.html`.
-
-| Endpoint | Description |
-|---|---|
-| `GET /api/health` | Liveness probe |
-| `GET /api/runs` | List all runs, newest first (paged) |
-| `POST /api/runs` | Create a run (`stepPlan` for breaking-point, `sloProfileId` or `slo*` fields for SLO) |
-| `POST /api/runs/{id}/start?confirm=true` | Start a queued run |
-| `POST /api/runs/{id}/stop` | Cancel a running run |
-| `DELETE /api/runs/{id}` | Delete a run and its samples |
-| `GET /api/runs/{id}` | Get a single run |
-| `GET /api/runs/{id}/events` | SSE stream — `sample`, `step`, `status`, `done` events |
-| `GET /api/runs/{id}/samples` | Per-second samples JSON |
-| `GET /api/runs/{id}/samples.csv` | Per-second samples CSV download |
-| `GET /api/runs/{id}/steps` | Step verdicts + plan + outcome for breaking-point runs |
-| `GET /api/runs/{id}/analysis` | Rule-based diagnosis (legacy; delegates to report engine) |
-| `GET /api/runs/{id}/report` | Full evidence report JSON |
-| `GET /api/runs/{id}/report.html` | Self-contained HTML report (`?download=true` to download) |
-| `GET /api/runs/{id}/report.md` | Markdown summary for PR comments |
-| `GET /api/runs/{id}/history` | Up to 20 comparable finished runs for this test |
-| `PUT /api/runs/{id}/baseline` | Mark run as baseline for its test fingerprint |
-| `DELETE /api/runs/{id}/baseline` | Clear baseline flag |
-| `GET /api/compare?baseline=&current=` | Compare two runs (threshold params optional) |
-| `GET /api/compare/baseline?current=` | Compare against the baseline for the current run's test |
-| `GET /api/verdict` | Per-run SLO verdict + per-second timeline |
-| `POST /api/verdict/what-if` | Re-grade a run against different SLO thresholds |
-| `GET /api/slo-profiles` | List SLO profiles |
-| `POST /api/slo-profiles` | Create an SLO profile |
-| `PUT /api/slo-profiles/{id}` | Update an SLO profile |
-| `DELETE /api/slo-profiles/{id}` | Delete an SLO profile |
-| `POST /api/slo-profiles/{id}/default` | Set as default profile |
-| `GET /api/slo-profiles/{id}/preview` | Grade last 5 completed runs against this profile |
-| `GET /api/patterns/preview` | VU schedule preview for a pattern |
-
 ## Safety
 
 - Only HTTP(S) targets are accepted.
@@ -159,15 +129,3 @@ After deployment:
 **Free tier note:** Render spins down free services after 15 minutes of inactivity. Hit the demo service's `/health` endpoint in your browser before running a test to avoid cold-start latency in your first run.
 
 Data is stored in H2's embedded file, which is wiped on each redeploy. This is acceptable for a personal or demo deployment. For persistence, set `SPRING_DATASOURCE_URL` to a PostgreSQL connection string (e.g. from [Neon](https://neon.tech) free tier).
-
-## Roadmap
-
-1. ~~Honest base, crash recovery, UI cleanup~~ — done
-2. ~~Full test form (users, duration, method, headers, body, all patterns)~~ — done
-3. ~~Live SSE streaming~~ — done
-4. ~~Per-second sample persistence and CSV export~~ — done
-5. ~~Breaking-point finder~~ — done
-6. ~~Named SLO profiles, per-run verdict, what-if grader~~ — done
-7. ~~Evidence report (findings engine, JSON / HTML / Markdown exports)~~ — done
-8. ~~Run comparison with regression verdict and confidence~~ — done
-9. CI gate — post report.md and verdict to a pull request automatically
