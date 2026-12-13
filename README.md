@@ -76,16 +76,6 @@ The **Custom URL** toggle on the Configure page accepts any HTTP/HTTPS endpoint.
 
 The backend flag `pulseforge.allow-any-host` is `true` by default in Docker Compose. `169.254.x.x` link-local and cloud-metadata addresses are always blocked regardless of this flag.
 
-## Safety
-
-- Only HTTP(S) targets are accepted.
-- Link-local addresses (`169.254.x.x`, cloud metadata) are always blocked.
-- Authorization and Cookie headers are masked — values are never stored or logged.
-- Request body and header values are never included in reports or comparison responses.
-- URL query values are redacted in HTML and Markdown exports (`?token=•••`).
-- Maximum 500 virtual users and 600 seconds per run.
-- Every test requires `confirm=true` — there is no accidental start.
-- If the server crashes mid-run, the run is marked `FAILED` on next startup.
 
 ## Tests
 
